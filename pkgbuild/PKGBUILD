@@ -1,0 +1,24 @@
+pkgname=sidepanel
+pkgver=0.1.0
+pkgrel=3
+pkgdesc='Use an iPad as a second Hyprland display'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('hyprland' 'qt6-base' 'qt6-declarative' 'qt6-wayland' 'wayland' 'ffmpeg'
+         'libdatachannel' 'libmicrohttpd' 'qrencode')
+makedepends=('wayland-protocols' 'pkgconf')
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/.."
+    ./bin/build
+}
+
+package() {
+    cd "$startdir/.."
+    install -Dm755 build/sidepanel "$pkgdir/usr/bin/sidepanel"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$startdir/sidepanel.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/sidepanel.svg"
+    install -Dm644 "$startdir/sidepanel.desktop" "$pkgdir/usr/share/applications/sidepanel.desktop"
+}

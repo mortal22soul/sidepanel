@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sidepanel
+Comment=Use an iPad as a second Hyprland display
+Exec=sidepanel
+Icon=sidepanel
+Terminal=false
+Categories=Utility;
+StartupWMClass=sidepanel

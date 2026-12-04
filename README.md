@@ -1,0 +1,47 @@
+# Sidepanel
+
+![Sidepanel pairing window](docs/pairing.png)
+
+Sidepanel turns an iPad into a second display for Omarchy. It creates a 1280 × 960 Hyprland output to the right of your monitors and sends it to Safari as H.264 video over WebRTC. The iPad joins from a QR code and uses the computer’s mouse and keyboard.
+
+## Start a display
+
+1. Run `./build/sidepanel` from this directory, or open **Sidepanel** from the Omarchy launcher after installing the package.
+2. Choose the network interface your iPad can reach and select **Start display**.
+3. Scan the QR code in the iPad Camera app, open the link in Safari, and tap **Connect**.
+4. Hold the iPad in landscape and tap **Full screen** in the viewer. The 4:3 stream fills a 4:3 display, including the iPad (9th generation).
+5. Drag a window past the right edge of your desktop onto the iPad. Select **Stop display** to remove the virtual monitor.
+
+This version supports one viewer at a time on a trusted local network. WebRTC encrypts the video. The temporary pairing link and signaling use local HTTP. Keep the pairing link private while the display is active. The viewer is display-only, with no touch forwarding or audio.
+
+Sidepanel listens on TCP 48080 for the pairing page and UDP 48080 for video. If your firewall blocks inbound connections, allow both ports from the iPad’s local IP address to the desktop’s selected interface.
+
+### Wired connections
+
+For a Wi-Fi-only Lightning iPad, a data cable can carry a private USB Ethernet link. The Linux host needs a version of [usbmuxd](https://github.com/libimobiledevice/usbmuxd) that supports `USBMUXD_DEFAULT_DEVICE_MODE=3`, the `cdc_ncm` kernel driver, and IPv4 addressing on the iPad’s USB Ethernet interface. The iPad requests its address over DHCP. On hosts that expose two Apple NCM interfaces, use the primary one for network traffic. You can give the iPad a local DHCP lease without advertising an internet gateway. [USB networking protocol and Linux driver details](https://www.synacktiv.com/en/publications/ios-a-journey-in-the-usb-networking-stack.html)
+
+Once the USB link is up, refresh Sidepanel’s interface list, select **USB Ethernet**, start the display, and open the new QR link on the iPad. As with Wi-Fi, the firewall must allow TCP and UDP 48080 from the iPad’s address on that interface.
+
+A powered Apple Lightning to USB 3 Camera Adapter plus a supported USB Ethernet adapter can also connect the iPad to a wired network. [Apple’s compatible adapters](https://support.apple.com/en-us/111811)
+
+## Build and install
+
+Use a Hyprland session with Lua monitor rules and the Wayland image-copy-capture protocol. Development used Hyprland 0.56.2 on Omarchy.
+
+```sh
+omarchy pkg add base-devel qt6-declarative qt6-wayland wayland-protocols ffmpeg libdatachannel libmicrohttpd qrencode
+./bin/build
+./build/sidepanel
+```
+
+Run `./bin/install` to build and install the Arch package. An alternative for terminal use is `./build/sidepanel --listen <local-ipv4>`. It prints a temporary pairing URL and removes the monitor on Ctrl+C.
+
+| Key | Action |
+| --- | --- |
+| Space | Start or stop the display |
+| Q | Quit Sidepanel |
+| ? | Show keyboard shortcuts |
+
+## Verify locally
+
+Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later installed. The test adds a temporary virtual output, checks that unauthenticated pairing requests are rejected, decodes video on the initial connection and after reconnecting, enters and leaves full screen, and verifies that the output is removed on exit. To test a specific network interface on the host, pass its IPv4 address to `./bin/test`.

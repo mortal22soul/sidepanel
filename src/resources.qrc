@@ -1,0 +1,8 @@
+<RCC>
+  <qresource prefix="/">
+    <file>Main.qml</file>
+    <file>viewer.html</file>
+    <file>viewer.js</file>
+    <file>viewer.css</file>
+  </qresource>
+</RCC>
