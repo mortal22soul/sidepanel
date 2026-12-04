@@ -14,6 +14,7 @@ class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList networks READ networks NOTIFY networksChanged)
     Q_PROPERTY(QString url READ url NOTIFY changed)
+    Q_PROPERTY(QString pairingCode READ pairingCode NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(QString displayPosition READ displayPosition NOTIFY displayPositionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
@@ -24,6 +25,7 @@ public:
 
     QVariantList networks() const { return m_networks; }
     QString url() const { return m_viewer.url(); }
+    QString pairingCode() const { return m_viewer.pairingCode(); }
     QString status() const { return m_status; }
     QString displayPosition() const { return m_displayPosition; }
     bool connected() const { return m_connected; }

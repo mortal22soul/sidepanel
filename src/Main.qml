@@ -46,7 +46,7 @@ ApplicationWindow {
         Label {
             Layout.fillWidth: true
             text: window.active
-                ? (backend.connected ? qsTr("iPad connected") : qsTr("Scan the QR code with your iPad"))
+                ? (backend.connected ? qsTr("iPad connected") : qsTr("Open Sidepanel on your iPad"))
                 : qsTr("Use your iPad as a second display.")
             wrapMode: Text.WordWrap
             color: backend.connected ? theme.accent : "#b9b9c0"
@@ -91,6 +91,14 @@ ApplicationWindow {
             cache: false
             source: window.active ? "image://pairing/" + encodeURIComponent(backend.url) : ""
             Accessible.name: qsTr("Pairing QR code")
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: window.active && backend.pairingCode.length > 0
+            textFormat: Text.PlainText
+            text: qsTr("iPad app setup code\n%1").arg(backend.pairingCode)
+            horizontalAlignment: Text.AlignHCenter
         }
 
         Label {

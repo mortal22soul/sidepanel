@@ -1,11 +1,11 @@
 pkgname=sidepanel
 pkgver=0.1.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Use an iPad as a second Hyprland display'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('hyprland' 'qt6-base' 'qt6-declarative' 'qt6-wayland' 'wayland' 'ffmpeg'
-         'libdatachannel' 'libmicrohttpd' 'qrencode')
+         'libdatachannel' 'libmicrohttpd' 'openssl' 'qrencode' 'avahi')
 makedepends=('wayland-protocols' 'pkgconf')
 source=()
 sha256sums=()

@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "local.sidepanel",
+  "name": "Sidepanel",
+  "version": "1.0.0",
+  "description": "Start and pair an iPad display from the bar",
+  "kinds": ["bar-widget", "service"],
+  "entryPoints": {"barWidget": "Panel.qml", "service": "Visibility.qml"},
+  "barWidget": {"displayName": "Sidepanel", "category": "Utilities", "allowMultiple": false}
+}

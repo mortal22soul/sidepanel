@@ -30,12 +30,30 @@ A powered Apple Lightning to USB 3 Camera Adapter plus a supported USB Ethernet 
 Use a Hyprland session with Lua monitor rules and the Wayland image-copy-capture protocol. Development used Hyprland 0.56.2 on Omarchy.
 
 ```sh
-omarchy pkg add base-devel qt6-declarative qt6-wayland wayland-protocols ffmpeg libdatachannel libmicrohttpd qrencode
+omarchy pkg add base-devel qt6-declarative qt6-wayland wayland-protocols ffmpeg libdatachannel libmicrohttpd qrencode openssl avahi
 ./bin/build
 ./build/sidepanel
 ```
 
 Run `./bin/install` to build and install the Arch package. An alternative for terminal use is `./build/sidepanel --listen <local-ipv4>`. Add `--touch` to allow the paired viewer to send touch input. It prints a temporary pairing URL and removes the monitor on Ctrl+C.
+
+### Omarchy bar
+
+With Sidepanel installed, copy the optional widget to your Omarchy plugins and put it in the quick tray:
+
+```sh
+mkdir -p ~/.config/omarchy/plugins
+cp -r contrib/omarchy/local.sidepanel ~/.config/omarchy/plugins/
+omarchy plugin enable local.sidepanel --section tray
+```
+
+Open Sidepanel from the app menu once per Hyprland session to reveal its cast icon in the quick tray. Click it to choose a network, start or stop the display, and scan or copy the pairing link. The display stays active when you close the popover. Use **Open app** for the desktop window and display placement settings. The widget uses Python 3, systemd user services, `ip`, `ss`, `qrencode`, and `wl-copy`.
+
+### Connect the native iPad app
+
+Start the display and open Sidepanel on the iPad. The iPad finds the active session using Bonjour or the default USB address `192.168.240.1`. On the first connection, choose **Pair** and enter the setup code from the desktop window or quick tray. After pairing, opening the iPad app connects to that computer whenever it has an active session.
+
+Native signaling uses TLS on TCP `48081`. Avahi must run on the host for Bonjour discovery. A new pairing replaces the previous iPad credential. To revoke pairing on the host, remove the `viewer` file from the host's Sidepanel `pairing` configuration directory and restart the display. The QR code and TCP `48080` client remain available for Safari.
 
 | Key | Action |
 | --- | --- |
@@ -46,3 +64,5 @@ Run `./bin/install` to build and install the Arch package. An alternative for te
 ## Verify locally
 
 Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later installed. The test adds a temporary virtual output, checks that unauthenticated pairing requests are rejected, decodes video on the initial connection and after reconnecting, enters and leaves full screen, and verifies that the output is removed on exit. Run `./bin/test --touch` to include full-screen touch input. To test a specific network interface on the host, pass its IPv4 address to `./bin/test`.
+
+Run `python3 tests/pairing.py <local-ipv4>` after building to check native iPad enrollment and authorization across two host sessions.

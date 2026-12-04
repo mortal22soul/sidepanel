@@ -1,0 +1,22 @@
+{
+  "loading": "Checking Sidepanel…",
+  "idle": "Use your iPad as a second display.",
+  "starting": "Starting the display…",
+  "active": "Scan the QR code or paste the link on your iPad.",
+  "appActive": "Open Sidepanel on your iPad.",
+  "setupCode": "iPad app setup code\n%1",
+  "external": "A display is already running outside this panel.",
+  "failed": "The display stopped. Check the network and try again.",
+  "unavailable": "Sidepanel could not be reached.",
+  "actionFailed": "The action failed. Check the display and try again.",
+  "network": "Network interface",
+  "noNetwork": "No IPv4 network available",
+  "usb": "USB Ethernet · %1",
+  "touch": "Allow iPad touch",
+  "start": "Start display",
+  "stop": "Stop display",
+  "copy": "Copy link",
+  "copied": "Link copied",
+  "openApp": "Open app",
+  "qr": "Pairing QR code"
+}

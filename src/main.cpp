@@ -61,6 +61,8 @@ int main(int argc, char *argv[]) {
             return 1;
         }
         std::puts(qPrintable(backend.url()));
+        if (!backend.pairingCode().isEmpty())
+            std::printf("Setup code: %s\n", qPrintable(backend.pairingCode()));
         std::fflush(stdout);
         QObject::connect(&backend, &Backend::sessionFailed, &app, [&] {
             std::fprintf(stderr, "%s\n", qPrintable(backend.status()));

@@ -1,4 +1,5 @@
 #include "viewer.h"
+#include "pairing.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -101,12 +102,16 @@ struct Viewer::Server {
     QByteArray authority;
     QByteArray token = randomToken();
     MHD_Daemon *daemon = nullptr;
+    MHD_Daemon *nativeDaemon = nullptr;
+    Pairing pairing;
     bool touch = false;
     std::atomic_bool ready = false;
     mutable std::mutex peerMutex;
     std::shared_ptr<Peer> activePeer;
 
     ~Server() {
+        if (nativeDaemon)
+            MHD_stop_daemon(nativeDaemon);
         if (daemon)
             MHD_stop_daemon(daemon);
         if (activePeer)
@@ -148,10 +153,16 @@ struct Viewer::Server {
             const auto *value = MHD_lookup_connection_value(http, MHD_HEADER_KIND, key);
             return QByteArrayView(value);
         };
+        if (ready.load() && nativeDaemon == MHD_get_connection_info(http, MHD_CONNECTION_INFO_DAEMON)->daemon)
+            return handleNative(http, path, method, upload, header("Host"), header("Origin"), header("Authorization"));
         if (!ready.load() || header("Host") != authority)
             return respond(http, MHD_HTTP_BAD_REQUEST, "Open the IP address shown in Sidepanel.");
 
         if (method == "GET") {
+            if (path == "/discover" && nativeDaemon) {
+                const QJsonObject result{{"id", QString::fromLatin1(pairing.fingerprint())}};
+                return respond(http, MHD_HTTP_OK, QJsonDocument(result).toJson(QJsonDocument::Compact), "application/json");
+            }
             const char *file = nullptr;
             const char *type = nullptr;
             if (path == "/") {
@@ -184,6 +195,33 @@ struct Viewer::Server {
         if (path == "/offer")
             return offer(http);
         return answer(http, upload.body);
+    }
+
+    MHD_Result handleNative(MHD_Connection *http, QByteArrayView path, QByteArrayView method,
+                            const Upload &upload, QByteArrayView host, QByteArrayView origin,
+                            QByteArrayView authorization) {
+        if (host != address.toLatin1() + ':' + QByteArray::number(Pairing::Port) || !origin.empty())
+            return respond(http, MHD_HTTP_BAD_REQUEST, "Open Sidepanel from the iPad app.");
+        if (upload.tooLarge)
+            return respond(http, MHD_HTTP_CONTENT_TOO_LARGE, "The request is too large.");
+        if (method != "POST")
+            return respond(http, MHD_HTTP_NOT_FOUND, "Page not found.");
+        if (path == "/pair") {
+            const auto body = QJsonDocument::fromJson(upload.body).object();
+            switch (pairing.enroll(body.value("pin").toString().toLatin1(),
+                                  body.value("credential").toString().toLatin1())) {
+            case Pairing::Result::Accepted: return respond(http, MHD_HTTP_NO_CONTENT, "");
+            case Pairing::Result::Rejected: return respond(http, MHD_HTTP_UNAUTHORIZED, "Check the setup code.");
+            case Pairing::Result::Unavailable: return respond(http, MHD_HTTP_SERVICE_UNAVAILABLE, "Restart the display to try pairing again.");
+            }
+        }
+        if (!authorization.startsWith("Bearer ") || !pairing.authorizes(authorization.sliced(7).toByteArray()))
+            return respond(http, MHD_HTTP_UNAUTHORIZED, "Pair this iPad in the Sidepanel app.");
+        if (path == "/offer")
+            return offer(http);
+        if (path == "/answer")
+            return answer(http, upload.body);
+        return respond(http, MHD_HTTP_NOT_FOUND, "Page not found.");
     }
 
     MHD_Result offer(MHD_Connection *http) {
@@ -294,8 +332,23 @@ bool Viewer::start(const QString &address, bool touch) {
     if (!server->daemon)
         return false;
 
+    if (server->pairing.initialize()) {
+        bindAddr.sin_port = htons(Pairing::Port);
+        server->nativeDaemon = MHD_start_daemon(MHD_USE_TLS | MHD_USE_INTERNAL_POLLING_THREAD | MHD_USE_THREAD_PER_CONNECTION,
+            Pairing::Port, nullptr, nullptr, &Server::dispatch, server.get(),
+            MHD_OPTION_SOCK_ADDR, reinterpret_cast<sockaddr *>(&bindAddr),
+            MHD_OPTION_HTTPS_MEM_KEY, server->pairing.pem.constData(),
+            MHD_OPTION_HTTPS_MEM_CERT, server->pairing.pem.constData(),
+            MHD_OPTION_HTTPS_PRIORITIES, "NORMAL:-VERS-TLS1.0:-VERS-TLS1.1",
+            MHD_OPTION_CONNECTION_LIMIT, 16u, MHD_OPTION_PER_IP_CONNECTION_LIMIT, 6u,
+            MHD_OPTION_CONNECTION_MEMORY_LIMIT, size_t(32 * 1024), MHD_OPTION_CONNECTION_TIMEOUT, 8u,
+            MHD_OPTION_NOTIFY_COMPLETED, &Server::finished, nullptr, MHD_OPTION_END);
+    }
+
     server->authority = address.toLatin1() + ':' + QByteArray::number(Port);
     server->ready = true;
+    if (server->nativeDaemon)
+        server->pairing.advertise(address);
     m_server = std::move(server);
     return true;
 }
@@ -309,6 +362,10 @@ QString Viewer::url() const {
     if (!m_server)
         return {};
     return QString::fromLatin1("http://" + m_server->authority + "/#" + m_server->token);
+}
+
+QString Viewer::pairingCode() const {
+    return m_server && m_server->nativeDaemon ? m_server->pairing.code() : QString();
 }
 
 bool Viewer::connected() const {

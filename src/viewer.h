@@ -17,6 +17,7 @@ public:
     bool start(const QString &address, bool touch);
     void stop();
     QString url() const;
+    QString pairingCode() const;
     bool connected() const;
     std::vector<TouchEvent> takeTouchEvents();
     void sendFrame(QByteArrayView frame, qint64 elapsedMs);
