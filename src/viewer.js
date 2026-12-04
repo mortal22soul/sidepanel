@@ -1,18 +1,31 @@
 "use strict";
 
 const video = document.querySelector("#display");
+const surface = document.querySelector("#screen");
 const status = document.querySelector("#status");
 const connect = document.querySelector("#connect");
 const fullscreen = document.querySelector("#fullscreen");
 const token = location.hash.slice(1);
 let peer;
 let startupTimer;
+let touchChannel;
+const contacts = new Map();
+let gesture = "tap";
+let scrollDistance = 0;
 
 function disconnected(message) {
   clearTimeout(startupTimer);
+  endTouch();
+  touchChannel = null;
+  document.body.classList.remove("touch-ready");
   const oldPeer = peer;
   peer = null;
   oldPeer?.close();
+  if (document.fullscreenElement === surface) {
+    document.exitFullscreen().catch(() => {});
+  } else if (document.webkitFullscreenElement === surface) {
+    document.webkitExitFullscreen();
+  }
   video.srcObject = null;
   document.body.classList.remove("playing");
   status.textContent = message;
@@ -59,6 +72,19 @@ connect.addEventListener("click", async () => {
     startupTimer = setTimeout(() => {
       disconnected("No video arrived. Check the network connection and try again.");
     }, 14000);
+    connection.ondatachannel = ({ channel }) => {
+      if (peer !== connection || channel.label !== "sidepanel-touch") return;
+      touchChannel = channel;
+      function updateTouchAvailability() {
+        if (touchChannel !== channel) return;
+        const ready = channel.readyState === "open";
+        if (!ready) endTouch();
+        document.body.classList.toggle("touch-ready", ready);
+      }
+      channel.addEventListener("open", updateTouchAvailability);
+      channel.addEventListener("close", updateTouchAvailability);
+      updateTouchAvailability();
+    };
     connection.ontrack = ({ track }) => {
       if (peer !== connection) return;
       video.srcObject = new MediaStream([track]);
@@ -85,6 +111,99 @@ connect.addEventListener("click", async () => {
   }
 });
 
+function sendTouch(kind, point = { x: 0, y: 0 }, steps = 0) {
+  if (touchChannel?.readyState !== "open") return;
+  if (kind === "move" && touchChannel.bufferedAmount > 1024) return;
+  touchChannel.send(JSON.stringify([kind, point.x, point.y, steps]));
+}
+
+function touchPoint(event, clampToImage = false) {
+  const rect = video.getBoundingClientRect();
+  const scale = Math.min(rect.width / video.videoWidth, rect.height / video.videoHeight);
+  const width = scale * video.videoWidth;
+  const height = scale * video.videoHeight;
+  if (!width || !height) return null;
+
+  // Ignore letterboxing when a finger lands and clamp drags at the display edge.
+  const x = (event.clientX - rect.x - (rect.width - width) / 2) / width;
+  const y = (event.clientY - rect.y - (rect.height - height) / 2) / height;
+  if (!clampToImage && (x < 0 || x >= 1 || y < 0 || y >= 1)) return null;
+  const coordinate = (value) => Math.min(65535, Math.max(0, Math.floor(value * 65536)));
+  return { x: coordinate(x), y: coordinate(y), clientX: event.clientX, clientY: event.clientY };
+}
+
+function endTouch() {
+  if (gesture === "drag") sendTouch("cancel");
+  contacts.clear();
+  gesture = "tap";
+  scrollDistance = 0;
+}
+
+video.addEventListener("pointerdown", (event) => {
+  if (event.pointerType !== "touch" || touchChannel?.readyState !== "open" ||
+      !document.body.classList.contains("playing") || contacts.size >= 2) return;
+  const point = touchPoint(event);
+  if (!point) return;
+  event.preventDefault();
+  video.setPointerCapture(event.pointerId);
+  if (contacts.size === 1) {
+    if (gesture === "drag") sendTouch("cancel");
+    gesture = "scroll";
+    scrollDistance = 0;
+  }
+  contacts.set(event.pointerId, point);
+});
+
+video.addEventListener("pointermove", (event) => {
+  const previous = contacts.get(event.pointerId);
+  if (!previous) return;
+  const point = touchPoint(event, true);
+  if (!point) return;
+  if (gesture === "tap") {
+    if (Math.hypot(point.clientX - previous.clientX, point.clientY - previous.clientY) < 8) return;
+    sendTouch("down", previous);
+    gesture = "drag";
+  }
+  contacts.set(event.pointerId, point);
+  if (gesture === "drag") {
+    sendTouch("move", point);
+  } else if (contacts.size === 2) {
+    scrollDistance += (previous.clientY - point.clientY) / 2;
+    const steps = Math.max(-8, Math.min(8, Math.trunc(scrollDistance / 24)));
+    if (steps) {
+      scrollDistance -= steps * 24;
+      const [first, second] = contacts.values();
+      sendTouch("scroll", { x: Math.floor((first.x + second.x) / 2),
+                            y: Math.floor((first.y + second.y) / 2) }, steps);
+    }
+  }
+});
+
+video.addEventListener("pointerup", (event) => {
+  const previous = contacts.get(event.pointerId);
+  if (!previous) return;
+  const point = touchPoint(event, true) ?? previous;
+  contacts.delete(event.pointerId);
+  if (gesture === "tap") sendTouch("down", point);
+  if (gesture !== "scroll") sendTouch("up", point);
+  if (!contacts.size) {
+    gesture = "tap";
+    scrollDistance = 0;
+  }
+});
+
+for (const type of ["pointercancel", "lostpointercapture"]) {
+  video.addEventListener(type, (event) => {
+    if (contacts.has(event.pointerId)) endTouch();
+  });
+}
+video.addEventListener("contextmenu", (event) => {
+  if (touchChannel?.readyState === "open") event.preventDefault();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) endTouch();
+});
+
 function updateFullscreenButton() {
   fullscreen.hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled ||
                          video.webkitSupportsFullscreen);
@@ -92,10 +211,10 @@ function updateFullscreenButton() {
 
 fullscreen.addEventListener("click", async () => {
   try {
-    if (document.fullscreenEnabled && video.requestFullscreen) {
-      await video.requestFullscreen();
-    } else if (document.webkitFullscreenEnabled && video.webkitRequestFullscreen) {
-      video.webkitRequestFullscreen();
+    if (document.fullscreenEnabled && surface.requestFullscreen) {
+      await surface.requestFullscreen();
+    } else if (document.webkitFullscreenEnabled && surface.webkitRequestFullscreen) {
+      surface.webkitRequestFullscreen();
     } else if (video.webkitSupportsFullscreen && video.webkitEnterFullscreen) {
       video.webkitEnterFullscreen();
     }
@@ -106,6 +225,8 @@ fullscreen.addEventListener("click", async () => {
 });
 
 video.addEventListener("loadedmetadata", updateFullscreenButton);
+document.addEventListener("fullscreenchange", endTouch);
+document.addEventListener("webkitfullscreenchange", endTouch);
 
 video.addEventListener("playing", () => {
   if (!peer) return;

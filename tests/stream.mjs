@@ -66,10 +66,14 @@ async function connectDevTools(endpoint) {
   };
 }
 
-const address = process.argv[2] ?? "127.0.0.1";
+const args = process.argv.slice(2);
+const touch = args.includes("--touch");
+const address = args.find((argument) => argument !== "--touch") ?? "127.0.0.1";
 const baseOutputs = new Set(monitors().map(({ name }) => name));
 const profile = await mkdtemp(join(tmpdir(), "sidepanel-test-"));
-const sidepanel = spawn("./build/sidepanel", ["--listen", address], { stdio: ["ignore", "pipe", "inherit"] });
+const sidepanel = spawn("./build/sidepanel", ["--listen", address, ...(touch ? ["--touch"] : [])], {
+  stdio: ["ignore", "pipe", "inherit"],
+});
 let browser;
 let devtools;
 try {
@@ -86,7 +90,9 @@ try {
     headers: { Authorization: "Bearer " + url.hash.slice(1) },
   });
   assert.equal(offer.status, 200);
-  const candidates = (await offer.json()).sdp.split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
+  const { sdp } = await offer.json();
+  assert.equal(/^m=application /m.test(sdp), touch);
+  const candidates = sdp.split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
   assert.ok(candidates.length > 0, "The offer must advertise a reachable ICE candidate");
   for (const candidate of candidates) {
     const [, , protocol, , , port] = candidate.split(" ");
@@ -142,12 +148,56 @@ try {
   await devtools.send("Input.dispatchMouseEvent", {
     ...fullscreenButton, type: "mouseReleased", button: "left", clickCount: 1,
   });
-  await until(() => evaluate('document.fullscreenElement?.id === "display"'), "The video did not enter full screen");
+  await until(() => evaluate('document.fullscreenElement?.id === "screen"'), "The video did not enter full screen");
   const fullscreenSize = await evaluate(`(() => {
-    const video = document.fullscreenElement;
+    const video = document.querySelector("video");
     return [video.clientWidth, video.clientHeight, innerWidth, innerHeight];
   })()`);
   assert.deepEqual(fullscreenSize.slice(0, 2), fullscreenSize.slice(2));
+  if (touch) {
+    await until(() => evaluate('document.body.classList.contains("touch-ready")'), "The touch channel did not connect");
+    const bounds = await evaluate(`(() => {
+      const video = document.querySelector("video");
+      const { x, y, width, height } = video.getBoundingClientRect();
+      const fit = Math.min(width / video.videoWidth, height / video.videoHeight);
+      const displayWidth = fit * video.videoWidth;
+      const displayHeight = fit * video.videoHeight;
+      return { x: x + (width - displayWidth) / 2, y: y + (height - displayHeight) / 2,
+               width: displayWidth, height: displayHeight };
+    })()`);
+    function touchPoint(x, y, id = 0) {
+      return { x: Math.round(bounds.x + bounds.width * x), y: Math.round(bounds.y + bounds.height * y), id };
+    }
+    async function touchInput(type, ...touchPoints) {
+      await devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
+    }
+    async function cursorArrives(x, y, message) {
+      const output = added[0];
+      await until(() => {
+        const [cursorX, cursorY] = execFileSync("hyprctl", ["cursorpos"], { encoding: "utf8" }).trim()
+          .split(",").map(Number);
+        return Math.abs(cursorX - (output.x + output.width * x)) < 6 &&
+          Math.abs(cursorY - (output.y + output.height * y)) < 6;
+      }, message, 4000);
+    }
+    await touchInput("touchStart", touchPoint(0.25, 0.25));
+    await touchInput("touchEnd");
+    await cursorArrives(0.25, 0.25, "A full-screen tap did not reach the virtual monitor");
+
+    await touchInput("touchStart", touchPoint(0.25, 0.25));
+    await touchInput("touchMove", touchPoint(0.45, 0.40));
+    await touchInput("touchMove", touchPoint(0.60, 0.55));
+    await cursorArrives(0.60, 0.55, "A full-screen drag did not reach the virtual monitor");
+    await touchInput("touchEnd");
+
+    await touchInput("touchStart", touchPoint(0.35, 0.7), touchPoint(0.65, 0.7, 1));
+    await touchInput("touchMove", touchPoint(0.35, 0.5), touchPoint(0.65, 0.5, 1));
+    await touchInput("touchMove", touchPoint(0.35, 0.3), touchPoint(0.65, 0.3, 1));
+    await cursorArrives(0.50, 0.30, "A two-finger swipe did not reach the virtual monitor");
+    await touchInput("touchEnd");
+    console.log("Full-screen tap, drag, and two-finger scroll reached the Hyprland output.");
+  }
+
   await evaluate('void document.exitFullscreen()');
   await until(() => evaluate('document.fullscreenElement === null'), "The video did not exit full screen");
   console.log("The video entered and exited full screen.");

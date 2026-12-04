@@ -32,6 +32,7 @@ int main(int argc, char *argv[]) {
     std::signal(SIGTERM, interrupt);
     QGuiApplication app(argc, argv);
     app.setApplicationName("sidepanel");
+    app.setOrganizationName("Sidepanel");
     app.setApplicationVersion("0.1.0");
     app.setDesktopFileName("sidepanel");
     app.setWindowIcon(QIcon::fromTheme("sidepanel"));
@@ -41,7 +42,9 @@ int main(int argc, char *argv[]) {
     parser.addHelpOption();
     parser.addVersionOption();
     const QCommandLineOption listen("listen", QObject::tr("Start a session without opening a window."), "IPv4");
+    const QCommandLineOption touch("touch", QObject::tr("Allow the paired viewer to use touch input."));
     parser.addOption(listen);
+    parser.addOption(touch);
     parser.process(app);
 
     QTimer signalPoll;
@@ -53,7 +56,7 @@ int main(int argc, char *argv[]) {
 
     Backend backend;
     if (parser.isSet(listen)) {
-        if (!backend.start(parser.value(listen))) {
+        if (!backend.start(parser.value(listen), parser.isSet(touch))) {
             std::fprintf(stderr, "%s\n", qPrintable(backend.status()));
             return 1;
         }
@@ -72,6 +75,7 @@ int main(int argc, char *argv[]) {
     engine.addImageProvider("pairing", new PairingImage);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("initialTouch", parser.isSet(touch));
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

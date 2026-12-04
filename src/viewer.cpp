@@ -1,6 +1,7 @@
 #include "viewer.h"
 
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
@@ -11,6 +12,7 @@
 #include <microhttpd.h>
 #include <mutex>
 #include <rtc/rtc.hpp>
+#include <utility>
 
 namespace {
 QByteArray randomToken() {
@@ -42,10 +44,51 @@ struct Peer {
     QByteArray id = randomToken();
     std::shared_ptr<rtc::PeerConnection> connection;
     std::shared_ptr<rtc::Track> track;
+    std::shared_ptr<rtc::DataChannel> touchChannel;
+    std::mutex touchMutex;
+    std::vector<TouchEvent> touchEvents;
     std::mutex mutex;
     std::condition_variable gathered;
     bool gatheringDone = false;
 };
+
+void receiveTouch(Peer &peer, const std::string &message) {
+    if (message.size() > 96)
+        return;
+    const auto data = QJsonDocument::fromJson(QByteArray::fromStdString(message)).array();
+    if (data.size() != 4)
+        return;
+    const auto kind = data.at(0).toString();
+    const int x = data.at(1).toInt(-1);
+    const int y = data.at(2).toInt(-1);
+    const int steps = data.at(3).toInt(9);
+    if (x < 0 || y < 0 || x >= static_cast<int>(TouchEvent::Extent) ||
+        y >= static_cast<int>(TouchEvent::Extent) || steps < -8 || steps > 8)
+        return;
+
+    using Kind = TouchEvent::Kind;
+    TouchEvent event{Kind::Cancel, static_cast<quint32>(x), static_cast<quint32>(y), steps};
+    if (kind == "down")
+        event.kind = Kind::Down;
+    else if (kind == "move")
+        event.kind = Kind::Move;
+    else if (kind == "up")
+        event.kind = Kind::Up;
+    else if (kind == "scroll")
+        event.kind = Kind::Scroll;
+    else if (kind != "cancel")
+        return;
+
+    std::lock_guard lock(peer.touchMutex);
+    auto &events = peer.touchEvents;
+    if (event.kind == Kind::Move && !events.empty() && events.back().kind == Kind::Move) {
+        events.back() = event;
+    } else if (events.size() >= 64) {
+        events.assign(1, TouchEvent{Kind::Cancel});
+    } else {
+        events.push_back(event);
+    }
+}
 
 struct Upload {
     QByteArray body;
@@ -58,6 +101,7 @@ struct Viewer::Server {
     QByteArray authority;
     QByteArray token = randomToken();
     MHD_Daemon *daemon = nullptr;
+    bool touch = false;
     std::atomic_bool ready = false;
     mutable std::mutex peerMutex;
     std::shared_ptr<Peer> activePeer;
@@ -152,6 +196,7 @@ struct Viewer::Server {
         config.portRangeBegin = Viewer::Port;
         config.portRangeEnd = Viewer::Port;
         config.disableAutoNegotiation = true;
+        config.maxMessageSize = 256;
         peer->connection = std::make_shared<rtc::PeerConnection>(config);
         peer->connection->onGatheringStateChange([weak = std::weak_ptr(peer)](auto state) {
             if (state != rtc::PeerConnection::GatheringState::Complete)
@@ -179,6 +224,15 @@ struct Viewer::Server {
         packetizer->addToChain(std::make_shared<rtc::RtcpSrReporter>(rtpConfig));
         packetizer->addToChain(std::make_shared<rtc::RtcpNackResponder>());
         peer->track->setMediaHandler(packetizer);
+
+        if (touch) {
+            peer->touchChannel = peer->connection->createDataChannel("sidepanel-touch");
+            peer->touchChannel->onMessage([weak = std::weak_ptr(peer)](rtc::message_variant message) {
+                const auto *text = std::get_if<std::string>(&message);
+                if (auto current = weak.lock(); current && text)
+                    receiveTouch(*current, *text);
+            });
+        }
 
         peer->connection->setLocalDescription(rtc::Description::Type::Offer);
         {
@@ -222,9 +276,10 @@ struct Viewer::Server {
 Viewer::Viewer() = default;
 Viewer::~Viewer() = default;
 
-bool Viewer::start(const QString &address) {
+bool Viewer::start(const QString &address, bool touch) {
     auto server = std::make_unique<Server>();
     server->address = address;
+    server->touch = touch;
     sockaddr_in bindAddr{};
     bindAddr.sin_family = AF_INET;
     bindAddr.sin_port = htons(Port);
@@ -247,6 +302,7 @@ bool Viewer::start(const QString &address) {
 
 void Viewer::stop() {
     m_server.reset();
+    m_touchPeer.clear();
 }
 
 QString Viewer::url() const {
@@ -261,6 +317,27 @@ bool Viewer::connected() const {
     std::lock_guard lock(m_server->peerMutex);
     return m_server->activePeer && m_server->activePeer->track->isOpen() &&
            m_server->activePeer->connection->state() == rtc::PeerConnection::State::Connected;
+}
+
+std::vector<TouchEvent> Viewer::takeTouchEvents() {
+    if (!m_server || !m_server->touch)
+        return {};
+
+    std::lock_guard peerLock(m_server->peerMutex);
+    const auto &peer = m_server->activePeer;
+    std::vector<TouchEvent> events;
+    QByteArray id;
+    if (peer && peer->touchChannel && peer->touchChannel->isOpen() &&
+        peer->connection->state() == rtc::PeerConnection::State::Connected) {
+        id = peer->id;
+        std::lock_guard touchLock(peer->touchMutex);
+        events.swap(peer->touchEvents);
+    }
+
+    if (!m_touchPeer.isEmpty() && m_touchPeer != id)
+        events.insert(events.begin(), {TouchEvent::Kind::Cancel});
+    m_touchPeer = id;
+    return events;
 }
 
 void Viewer::sendFrame(QByteArrayView frame, qint64 elapsedMs) {

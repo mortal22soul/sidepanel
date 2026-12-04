@@ -7,9 +7,9 @@ ApplicationWindow {
     id: window
     visible: true
     width: 450
-    height: 520
+    height: 550
     minimumWidth: 390
-    minimumHeight: 500
+    minimumHeight: 530
     title: qsTr("Sidepanel")
     color: "#171719"
 
@@ -24,14 +24,14 @@ ApplicationWindow {
         if (active)
             backend.stop()
         else if (networks.currentValue)
-            backend.start(networks.currentValue)
+            backend.start(networks.currentValue, touch.checked)
     }
 
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: window.close() }
     Shortcut {
         sequence: "Space"
         context: Qt.ApplicationShortcut
-        enabled: !networks.activeFocus && !primary.activeFocus && !copy.activeFocus
+        enabled: !networks.activeFocus && !placement.activeFocus && !primary.activeFocus && !copy.activeFocus
         onActivated: window.toggleSession()
     }
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: keys.open() }
@@ -72,6 +72,11 @@ ApplicationWindow {
                 }
                 Button { text: qsTr("Refresh"); onClicked: backend.refreshNetworks() }
             }
+            CheckBox {
+                id: touch
+                text: qsTr("Allow iPad touch")
+                checked: initialTouch
+            }
         }
 
         Image {
@@ -91,9 +96,32 @@ ApplicationWindow {
         Label {
             Layout.fillWidth: true
             visible: window.active
-            text: qsTr("Open the link on the same network. Drag a window past the right edge to move it to the iPad.")
+            text: qsTr("Drag a window toward the iPad display.")
             wrapMode: Text.WordWrap
             color: "#b9b9c0"
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label { text: qsTr("iPad position"); font.weight: Font.Medium }
+            ComboBox {
+                id: placement
+                Layout.fillWidth: true
+                Accessible.name: qsTr("iPad position")
+                textRole: "label"
+                valueRole: "value"
+                model: [
+                    { label: qsTr("Right"), value: "right" },
+                    { label: qsTr("Left"), value: "left" },
+                    { label: qsTr("Above"), value: "above" },
+                    { label: qsTr("Below"), value: "below" }
+                ]
+                currentValue: backend.displayPosition
+                onActivated: {
+                    if (!backend.setDisplayPosition(currentValue))
+                        currentValue = backend.displayPosition
+                }
+            }
         }
 
         Label {

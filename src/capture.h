@@ -1,5 +1,7 @@
 #pragma once
 
+#include "touch.h"
+
 #include <QByteArrayView>
 #include <QObject>
 #include <QSize>
@@ -13,7 +15,9 @@ public:
     ~Capture() override;
 
     enum class OpenResult { Ready, OutputPending, Unavailable };
-    OpenResult open(const QString &outputName);
+    OpenResult open(const QString &outputName, bool touch);
+    bool touchAvailable() const;
+    void sendTouch(const TouchEvent &event);
     bool request();
     void close();
 

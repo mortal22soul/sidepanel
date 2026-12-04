@@ -2,17 +2,18 @@
 
 ![Sidepanel pairing window](docs/pairing.png)
 
-Sidepanel turns an iPad into a second display for Omarchy. It creates a 1280 × 960 Hyprland output to the right of your monitors and sends it to Safari as H.264 video over WebRTC. The iPad joins from a QR code and uses the computer’s mouse and keyboard.
+Sidepanel turns an iPad into a second display for Omarchy. It creates a 1280 × 960 Hyprland output and sends it to Safari as H.264 video over WebRTC. The iPad joins from a QR code. You can use the computer’s mouse and keyboard or opt in to touch input from the iPad.
 
 ## Start a display
 
 1. Run `./build/sidepanel` from this directory, or open **Sidepanel** from the Omarchy launcher after installing the package.
-2. Choose the network interface your iPad can reach and select **Start display**.
+2. Choose the network interface your iPad can reach. To control the display from the iPad, check **Allow iPad touch**, then select **Start display**.
 3. Scan the QR code in the iPad Camera app, open the link in Safari, and tap **Connect**.
 4. Hold the iPad in landscape and tap **Full screen** in the viewer. The 4:3 stream fills a 4:3 display, including the iPad (9th generation).
-5. Drag a window past the right edge of your desktop onto the iPad. Select **Stop display** to remove the virtual monitor.
+5. Use **iPad position** to place the virtual display on the left, right, above, or below your desktop. You can change it while connected, and Sidepanel remembers it for the next session.
+6. Drag a window past that edge onto the iPad. Select **Stop display** to remove the virtual monitor.
 
-This version supports one viewer at a time on a trusted local network. WebRTC encrypts the video. The temporary pairing link and signaling use local HTTP. Keep the pairing link private while the display is active. The viewer is display-only, with no touch forwarding or audio.
+This version supports one viewer at a time on a trusted local network. WebRTC encrypts the video. The temporary pairing link and signaling use local HTTP. Keep the pairing link private while the display is active. With touch enabled, one finger taps and drags and two fingers scroll vertically. Touch events travel over the paired WebRTC connection. Keep using the computer’s keyboard for typing.
 
 Sidepanel listens on TCP 48080 for the pairing page and UDP 48080 for video. If your firewall blocks inbound connections, allow both ports from the iPad’s local IP address to the desktop’s selected interface.
 
@@ -34,7 +35,7 @@ omarchy pkg add base-devel qt6-declarative qt6-wayland wayland-protocols ffmpeg 
 ./build/sidepanel
 ```
 
-Run `./bin/install` to build and install the Arch package. An alternative for terminal use is `./build/sidepanel --listen <local-ipv4>`. It prints a temporary pairing URL and removes the monitor on Ctrl+C.
+Run `./bin/install` to build and install the Arch package. An alternative for terminal use is `./build/sidepanel --listen <local-ipv4>`. Add `--touch` to allow the paired viewer to send touch input. It prints a temporary pairing URL and removes the monitor on Ctrl+C.
 
 | Key | Action |
 | --- | --- |
@@ -44,4 +45,4 @@ Run `./bin/install` to build and install the Arch package. An alternative for te
 
 ## Verify locally
 
-Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later installed. The test adds a temporary virtual output, checks that unauthenticated pairing requests are rejected, decodes video on the initial connection and after reconnecting, enters and leaves full screen, and verifies that the output is removed on exit. To test a specific network interface on the host, pass its IPv4 address to `./bin/test`.
+Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later installed. The test adds a temporary virtual output, checks that unauthenticated pairing requests are rejected, decodes video on the initial connection and after reconnecting, enters and leaves full screen, and verifies that the output is removed on exit. Run `./bin/test --touch` to include full-screen touch input. To test a specific network interface on the host, pass its IPv4 address to `./bin/test`.

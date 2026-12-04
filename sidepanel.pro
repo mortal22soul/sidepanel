@@ -6,14 +6,15 @@ TEMPLATE = app
 TARGET = sidepanel
 
 SOURCES += src/main.cpp src/backend.cpp src/capture.cpp src/viewer.cpp src/theme.cpp
-HEADERS += src/backend.h src/capture.h src/viewer.h src/theme.h
+HEADERS += src/backend.h src/capture.h src/viewer.h src/theme.h src/touch.h
 RESOURCES += src/resources.qrc
 
 PROTOCOLS = $$system(pkg-config --variable=pkgdatadir wayland-protocols)/staging
 CAPTURE_XML = $$PROTOCOLS/ext-image-copy-capture/ext-image-copy-capture-v1.xml
 SOURCE_XML = $$PROTOCOLS/ext-image-capture-source/ext-image-capture-source-v1.xml
 FOREIGN_TOPLEVEL_XML = $$PROTOCOLS/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml
-WAYLAND_XML = $$CAPTURE_XML $$SOURCE_XML $$FOREIGN_TOPLEVEL_XML
+WAYLAND_XML = $$CAPTURE_XML $$SOURCE_XML $$FOREIGN_TOPLEVEL_XML \
+    $$PWD/protocols/wlr-virtual-pointer-unstable-v1.xml
 INCLUDEPATH += $$OUT_PWD
 
 protocol_header.input = WAYLAND_XML
@@ -28,6 +29,7 @@ protocol_code.commands = wayland-scanner private-code ${QMAKE_FILE_IN} ${QMAKE_F
 protocol_code.variable_out = SOURCES
 protocol_code.CONFIG += target_predeps
 QMAKE_EXTRA_COMPILERS += protocol_header protocol_code
-capture_object.depends = ext-image-copy-capture-v1-client.h ext-image-capture-source-v1-client.h
+capture_object.depends = ext-image-copy-capture-v1-client.h ext-image-capture-source-v1-client.h \
+    wlr-virtual-pointer-unstable-v1-client.h
 capture_object.target = capture.o
 QMAKE_EXTRA_TARGETS += capture_object

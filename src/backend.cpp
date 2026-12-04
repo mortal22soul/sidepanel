@@ -6,6 +6,7 @@
 #include <QHostAddress>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
 #include <QUrl>
@@ -13,7 +14,28 @@
 #include <algorithm>
 #include <cstring>
 
+namespace {
+QString hyprlandPosition(const QString &position) {
+    if (position == "above")
+        return QStringLiteral("auto-up");
+    if (position == "below")
+        return QStringLiteral("auto-down");
+    if (position == "left")
+        return QStringLiteral("auto-left");
+    if (position == "right")
+        return QStringLiteral("auto-right");
+    return {};
+}
+}
+
 Backend::Backend(QObject *parent) : QObject(parent) {
+    const auto savedPosition = QSettings().value("displayPosition").toString();
+    if (!hyprlandPosition(savedPosition).isEmpty())
+        m_displayPosition = savedPosition;
+
+    // FFmpeg must release inherited WebRTC sockets so a reconnect can reuse the video port.
+    m_encoder.setUnixProcessParameters({.flags = QProcess::UnixProcessFlag::CloseFileDescriptors,
+                                        .lowestFileDescriptorToClose = 3});
     m_tick.setTimerType(Qt::PreciseTimer);
     m_tick.setInterval(33);
     connect(&m_tick, &QTimer::timeout, this, &Backend::tick);
@@ -84,7 +106,31 @@ bool Backend::hyprctl(const QStringList &args) const {
            process.readAllStandardOutput().trimmed() == "ok";
 }
 
-bool Backend::start(const QString &address) {
+bool Backend::applyDisplayPosition(const QString &position) const {
+    const auto rule = QStringLiteral("hl.monitor({output='%1',mode='1280x960@60',position='%2',scale=1})")
+                          .arg(m_output, hyprlandPosition(position));
+    return hyprctl({"eval", rule});
+}
+
+bool Backend::setDisplayPosition(const QString &position) {
+    if (hyprlandPosition(position).isEmpty())
+        return false;
+    if (!m_output.isEmpty() && !applyDisplayPosition(position)) {
+        m_status = tr("Hyprland could not move the iPad display.");
+        emit changed();
+        return false;
+    }
+    m_displayPosition = position;
+    QSettings().setValue("displayPosition", m_displayPosition);
+    emit displayPositionChanged();
+    if (!m_output.isEmpty()) {
+        m_status = m_touchUnavailable ? tr("Touch input is unavailable in this Hyprland session.") : QString();
+        emit changed();
+    }
+    return true;
+}
+
+bool Backend::start(const QString &address, bool touch) {
     if (!url().isEmpty())
         return true;
     if (qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE") ||
@@ -107,16 +153,15 @@ bool Backend::start(const QString &address) {
         return false;
     }
     m_output = name;
-    const auto rule = QStringLiteral("hl.monitor({output='%1',mode='1280x960@60',position='auto-right',scale=1})").arg(name);
-    if (!hyprctl({"eval", rule})) {
+    if (!applyDisplayPosition(m_displayPosition)) {
         fail(tr("Hyprland could not configure the virtual display."));
         return false;
     }
-    auto capture = m_capture.open(name);
+    auto capture = m_capture.open(name, touch);
     // The Lua command acknowledges the rule before the compositor publishes the new mode.
     for (int attempt = 0; attempt < 12 && capture == Capture::OpenResult::OutputPending; ++attempt) {
         QThread::msleep(25);
-        capture = m_capture.open(name);
+        capture = m_capture.open(name, touch);
     }
     if (capture != Capture::OpenResult::Ready) {
         fail(capture == Capture::OpenResult::OutputPending
@@ -124,12 +169,13 @@ bool Backend::start(const QString &address) {
                  : tr("Could not capture the virtual display. Check Hyprland's screen capture permissions."));
         return false;
     }
-    if (!m_viewer.start(address)) {
+    if (!m_viewer.start(address, m_capture.touchAvailable())) {
         fail(tr("Could not open the viewer on %1, port %2.").arg(address).arg(Viewer::Port));
         return false;
     }
 
-    m_status.clear();
+    m_touchUnavailable = touch && !m_capture.touchAvailable();
+    m_status = m_touchUnavailable ? tr("Touch input is unavailable in this Hyprland session.") : QString();
     m_tick.start();
     emit changed();
     return true;
@@ -153,6 +199,7 @@ void Backend::stop() {
     m_capture.close();
     m_pixels.clear();
     m_status.clear();
+    m_touchUnavailable = false;
     if (!m_output.isEmpty()) {
         if (!hyprctl({"output", "remove", m_output}))
             m_status = tr("Hyprland could not remove %1.").arg(m_output);
@@ -177,6 +224,8 @@ void Backend::copyLink() const {
 }
 
 void Backend::tick() {
+    for (const auto &event : m_viewer.takeTouchEvents())
+        m_capture.sendTouch(event);
     const bool viewerConnected = m_viewer.connected();
     if (viewerConnected != m_connected) {
         m_connected = viewerConnected;

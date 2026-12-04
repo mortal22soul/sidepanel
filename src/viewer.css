@@ -44,13 +44,17 @@ button {
 
 button:disabled { opacity: 0.5; }
 
-video {
+#screen {
   position: fixed;
   inset: 0;
+  visibility: hidden;
+}
+
+video {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  visibility: hidden;
 }
 
 #fullscreen {
@@ -65,12 +69,17 @@ video {
   color: #f4f3f0;
 }
 
-video:fullscreen {
+#screen:fullscreen {
   width: 100%;
   height: 100%;
   background: black;
 }
 
-body.playing video { visibility: visible; }
+body.playing #screen { visibility: visible; }
+body.touch-ready video {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
 body.playing #fullscreen:not([hidden]) { display: block; }
 body.playing main { display: none; }

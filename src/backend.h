@@ -15,6 +15,7 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList networks READ networks NOTIFY networksChanged)
     Q_PROPERTY(QString url READ url NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
+    Q_PROPERTY(QString displayPosition READ displayPosition NOTIFY displayPositionChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
 
 public:
@@ -24,15 +25,18 @@ public:
     QVariantList networks() const { return m_networks; }
     QString url() const { return m_viewer.url(); }
     QString status() const { return m_status; }
+    QString displayPosition() const { return m_displayPosition; }
     bool connected() const { return m_connected; }
 
     Q_INVOKABLE void refreshNetworks();
-    Q_INVOKABLE bool start(const QString &address);
+    Q_INVOKABLE bool setDisplayPosition(const QString &position);
+    Q_INVOKABLE bool start(const QString &address, bool touch);
     Q_INVOKABLE void stop();
     Q_INVOKABLE void copyLink() const;
 
 signals:
     void networksChanged();
+    void displayPositionChanged();
     void changed();
     void sessionFailed();
 
@@ -42,6 +46,7 @@ private:
     void stopEncoder();
     void readVideo();
     bool hyprctl(const QStringList &args) const;
+    bool applyDisplayPosition(const QString &position) const;
 
     Capture m_capture;
     Viewer m_viewer;
@@ -50,10 +55,12 @@ private:
     QElapsedTimer m_clock;
     QVariantList m_networks;
     QString m_status;
+    QString m_displayPosition = QStringLiteral("right");
     QString m_output;
     QByteArray m_pixels;
     QByteArray m_video;
     bool m_connected = false;
+    bool m_touchUnavailable = false;
     bool m_stopping = false;
 };
 

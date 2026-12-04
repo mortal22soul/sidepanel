@@ -1,8 +1,11 @@
 #include "capture.h"
 #include "ext-image-capture-source-v1-client.h"
 #include "ext-image-copy-capture-v1-client.h"
+#include "wlr-virtual-pointer-unstable-v1-client.h"
 
 #include <QSocketNotifier>
+#include <chrono>
+#include <linux/input-event-codes.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
@@ -20,6 +23,10 @@ struct Capture::Connection {
     ext_image_copy_capture_session_v1 *session = nullptr;
     ext_image_copy_capture_frame_v1 *pending = nullptr;
     wl_buffer *buffer = nullptr;
+    zwlr_virtual_pointer_manager_v1 *pointerManager = nullptr;
+    zwlr_virtual_pointer_v1 *pointer = nullptr;
+    bool touchRequested = false;
+    bool pressed = false;
     void *pixels = MAP_FAILED;
     size_t bytes = 0;
     QSize size;
@@ -32,8 +39,8 @@ struct Capture::Connection {
     struct Output { quint32 id; wl_output *handle; QByteArray name; };
     std::vector<std::unique_ptr<Output>> outputs;
 
-    Connection(Capture &capture, const QString &outputName)
-        : owner(capture), name(outputName.toUtf8()) {}
+    Connection(Capture &capture, const QString &outputName, bool touch)
+        : owner(capture), name(outputName.toUtf8()), touchRequested(touch) {}
 
     ~Connection() {
         delete notifier;
@@ -42,6 +49,12 @@ struct Capture::Connection {
         if (session)
             ext_image_copy_capture_session_v1_destroy(session);
         freeBuffer();
+        if (pointer) {
+            sendTouch({TouchEvent::Kind::Cancel});
+            zwlr_virtual_pointer_v1_destroy(pointer);
+        }
+        if (pointerManager)
+            zwlr_virtual_pointer_manager_v1_destroy(pointerManager);
         for (const auto &entry : outputs)
             wl_output_release(entry->handle);
         if (manager)
@@ -56,6 +69,33 @@ struct Capture::Connection {
             wl_display_flush(display);
             wl_display_disconnect(display);
         }
+    }
+
+    void sendTouch(const TouchEvent &event) {
+        using Kind = TouchEvent::Kind;
+        if (!pointer || (stopped && event.kind != Kind::Cancel))
+            return;
+
+        const auto tick = std::chrono::steady_clock::now().time_since_epoch();
+        const auto time = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(tick).count());
+        if (event.kind != Kind::Cancel) {
+            zwlr_virtual_pointer_v1_motion_absolute(pointer, time, event.x, event.y,
+                                                    TouchEvent::Extent, TouchEvent::Extent);
+        }
+
+        if (event.kind == Kind::Down && !pressed) {
+            pressed = true;
+            zwlr_virtual_pointer_v1_button(pointer, time, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+        } else if ((event.kind == Kind::Up || event.kind == Kind::Cancel) && pressed) {
+            pressed = false;
+            zwlr_virtual_pointer_v1_button(pointer, time, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+        } else if (event.kind == Kind::Scroll && event.scrollSteps) {
+            zwlr_virtual_pointer_v1_axis_discrete(pointer, time, WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                                  wl_fixed_from_int(15 * event.scrollSteps), event.scrollSteps);
+            zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_WHEEL);
+        }
+        zwlr_virtual_pointer_v1_frame(pointer);
+        wl_display_flush(display);
     }
 
     void freeBuffer() {
@@ -106,6 +146,10 @@ struct Capture::Connection {
                 auto entry = std::make_unique<Output>(Output{id, handle, {}});
                 wl_output_add_listener(handle, &outputListener, entry.get());
                 c.outputs.push_back(std::move(entry));
+            } else if (c.touchRequested && version >= 2 &&
+                       qstrcmp(interface, zwlr_virtual_pointer_manager_v1_interface.name) == 0) {
+                c.pointerManager = static_cast<zwlr_virtual_pointer_manager_v1 *>(
+                    wl_registry_bind(registry, id, &zwlr_virtual_pointer_manager_v1_interface, 2));
             } else if (qstrcmp(interface, wl_shm_interface.name) == 0) {
                 c.shm = static_cast<wl_shm *>(wl_registry_bind(registry, id, &wl_shm_interface, 1));
             } else if (qstrcmp(interface, ext_output_image_capture_source_manager_v1_interface.name) == 0) {
@@ -179,9 +223,9 @@ struct Capture::Connection {
 Capture::Capture(QObject *parent) : QObject(parent) {}
 Capture::~Capture() = default;
 
-Capture::OpenResult Capture::open(const QString &name) {
+Capture::OpenResult Capture::open(const QString &name, bool touch) {
     close();
-    auto c = std::make_unique<Connection>(*this, name);
+    auto c = std::make_unique<Connection>(*this, name, touch);
     c->display = wl_display_connect(nullptr);
     if (!c->display)
         return OpenResult::Unavailable;
@@ -211,6 +255,12 @@ Capture::OpenResult Capture::open(const QString &name) {
     if (!c->allocate())
         return OpenResult::Unavailable;
 
+    if (c->pointerManager) {
+        c->pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
+            c->pointerManager, nullptr, c->output);
+        wl_display_flush(c->display);
+    }
+
     c->notifier = new QSocketNotifier(wl_display_get_fd(c->display), QSocketNotifier::Read, this);
     connect(c->notifier, &QSocketNotifier::activated, this, [this] {
         if (wl_display_dispatch(m_connection->display) < 0) {
@@ -237,4 +287,13 @@ bool Capture::request() {
 
 void Capture::close() {
     m_connection.reset();
+}
+
+bool Capture::touchAvailable() const {
+    return m_connection && m_connection->pointer;
+}
+
+void Capture::sendTouch(const TouchEvent &event) {
+    if (m_connection)
+        m_connection->sendTouch(event);
 }
