@@ -187,7 +187,7 @@ try {
 
   const initial = await play();
   assert.deepEqual([initial.width, initial.height], [1280, 960]);
-  assert.equal(await evaluate('getComputedStyle(document.querySelector("#fullscreen")).display'), "block");
+  assert.notEqual(await evaluate('getComputedStyle(document.querySelector("#fullscreen")).display'), "none");
   const fullscreenButton = await evaluate(`(() => {
     const { x, y, width, height } = document.querySelector("#fullscreen").getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2 };
@@ -199,6 +199,7 @@ try {
     ...fullscreenButton, type: "mouseReleased", button: "left", clickCount: 1,
   });
   await until(() => evaluate('document.fullscreenElement?.id === "screen"'), "The video did not enter full screen");
+  assert.ok(await evaluate('document.fullscreenElement.contains(document.querySelector("#disconnect"))'));
   const fullscreenSize = await evaluate(`(() => {
     const video = document.querySelector("video");
     return [video.clientWidth, video.clientHeight, innerWidth, innerHeight];
@@ -265,6 +266,17 @@ try {
   const reopened = await play();
   assert.deepEqual([reopened.width, reopened.height], [1280, 960]);
   console.log("Chromium decoded 1280 × 960 frames on the initial connection and after reconnecting.");
+
+  await evaluate('document.querySelector("#disconnect").click()');
+  await until(() => evaluate('!document.body.classList.contains("playing")'), "Disconnect did not stop playback");
+  if (pwa) {
+    await devtools.send("Page.navigate", { url: viewerURL });
+    await until(() => evaluate(`document.querySelector("#status")?.textContent === "Disconnected. Tap Connect to resume."
+      && !document.querySelector("#connect").hidden`), "The Home Screen viewer did not retain its paused state");
+    await evaluate('document.querySelector("#connect").click()');
+    const resumed = await play();
+    assert.deepEqual([resumed.width, resumed.height], [1280, 960]);
+  }
 } finally {
   devtools?.close();
   if (browser && browser.exitCode === null && browser.signalCode === null) {

@@ -5,8 +5,10 @@ const surface = document.querySelector("#screen");
 const status = document.querySelector("#status");
 const connect = document.querySelector("#connect");
 const fullscreen = document.querySelector("#fullscreen");
+const disconnect = document.querySelector("#disconnect");
 const token = location.hash.slice(1);
 const webApp = document.documentElement.hasAttribute("data-sidepanel-web");
+const autoConnectPauseKey = "sidepanel-auto-connect-paused";
 let peer;
 let startupTimer;
 let offerID;
@@ -134,9 +136,31 @@ async function startConnection() {
 }
 
 let needsTap = false;
+let automaticPaused = false;
+if (webApp) {
+  try { automaticPaused = localStorage.getItem(autoConnectPauseKey) === "1"; } catch {}
+}
+
+function pauseAutomaticConnection(paused) {
+  automaticPaused = paused;
+  if (webApp) {
+    try {
+      if (paused) localStorage.setItem(autoConnectPauseKey, "1");
+      else localStorage.removeItem(autoConnectPauseKey);
+    } catch {}
+  }
+}
+
 connect.addEventListener("click", () => {
   needsTap = false;
+  pauseAutomaticConnection(false);
   startConnection();
+});
+// A Home Screen app can briefly have cached markup while fetching the updated script.
+disconnect?.addEventListener("click", () => {
+  pauseAutomaticConnection(true);
+  disconnected("Disconnected. Tap Connect to resume.");
+  connect.hidden = false;
 });
 
 function sendTouch(kind, point = { x: 0, y: 0 }, steps = 0) {
@@ -239,22 +263,30 @@ function updateFullscreenButton() {
 
 fullscreen.addEventListener("click", async () => {
   try {
-    if (document.fullscreenEnabled && surface.requestFullscreen) {
+    if (document.fullscreenElement === surface) {
+      await document.exitFullscreen();
+    } else if (document.webkitFullscreenElement === surface) {
+      document.webkitExitFullscreen();
+    } else if (document.fullscreenEnabled && surface.requestFullscreen) {
       await surface.requestFullscreen();
     } else if (document.webkitFullscreenEnabled && surface.webkitRequestFullscreen) {
       surface.webkitRequestFullscreen();
     } else if (video.webkitSupportsFullscreen && video.webkitEnterFullscreen) {
       video.webkitEnterFullscreen();
     }
-    fullscreen.textContent = "Full screen";
   } catch {
     fullscreen.textContent = "Retry full screen";
   }
 });
 
 video.addEventListener("loadedmetadata", updateFullscreenButton);
-document.addEventListener("fullscreenchange", endTouch);
-document.addEventListener("webkitfullscreenchange", endTouch);
+function fullscreenChanged() {
+  endTouch();
+  fullscreen.textContent = document.fullscreenElement === surface || document.webkitFullscreenElement === surface
+    ? "Exit full screen" : "Full screen";
+}
+document.addEventListener("fullscreenchange", fullscreenChanged);
+document.addEventListener("webkitfullscreenchange", fullscreenChanged);
 
 video.addEventListener("playing", () => {
   if (!peer) return;
@@ -282,10 +314,12 @@ if (!window.RTCPeerConnection) {
       if (!response.ok) throw new Error();
       const { paired, active } = await response.json();
       pairing.hidden = paired || !active;
-      connect.hidden = !paired || !active || !needsTap;
+      connect.hidden = !paired || !active || !(needsTap || automaticPaused);
       if (!active || !paired) {
         disconnected(!active ? "Waiting for display. Start Sidepanel from the USB quick tray."
-          : pairingMessage || "Enter the setup code shown in the Sidepanel quick tray.");
+          : pairingMessage || "Enter the setup code shown by Sidepanel on Omarchy.");
+      } else if (automaticPaused) {
+        status.textContent = "Disconnected. Tap Connect to resume.";
       } else if (!needsTap && !peer) {
         void startConnection();
       }
@@ -311,6 +345,7 @@ if (!window.RTCPeerConnection) {
         pairing.reset();
         pairing.hidden = true;
         pairingMessage = "";
+        pauseAutomaticConnection(false);
         void startConnection();
       } else {
         pairingMessage = response.status === 429 ? "Restart the display for a fresh setup code."

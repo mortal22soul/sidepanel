@@ -1,6 +1,6 @@
 "use strict";
 
-const cacheName = "sidepanel-web-v1";
+const cacheName = "sidepanel-web-v2";
 const shell = ["/", "/viewer.css", "/viewer.js", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];
 
 self.addEventListener("install", (event) => {
