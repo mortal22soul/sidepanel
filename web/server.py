@@ -99,16 +99,17 @@ class WebServer(ThreadingHTTPServer):
 
     def display(self):
         try:
-            with (self.runtime / "sidepanel-bar" / "pairing").open("rb") as info:
-                link = SESSION.fullmatch(info.readline(128).strip())
-                code = SETUP.fullmatch(info.readline(128).strip())
-            if not link or link[1].decode() != self.address:
-                return None
-            state = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "sidepanel-bar.service"],
-                                   timeout=2, check=False)
-            if state.returncode == 0:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(1)
+                client.connect(str(self.runtime / "sidepanel-host.sock"))
+                client.sendall(b'{"action":"status"}\n')
+                with client.makefile("rb") as response:
+                    state = json.loads(response.readline(65536))
+            link = SESSION.fullmatch(state.get("url", "").encode())
+            code = SETUP.fullmatch(("Setup code: " + state.get("code", "")).encode())
+            if link and link[1].decode() == self.address:
                 return link[2].decode(), code[1].decode() if code else ""
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, ValueError):
             pass
         return None
 
@@ -189,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, b"Enter the full setup code shown in the quick tray.")
             status, credential = self.server.pair(setup)
             return self.send(status, cookie=credential)
-        if self.path not in ("/offer", "/answer"):
+        if self.path not in ("/offer", "/answer", "/release"):
             return self.send(404)
         if not self.paired():
             return self.send(401, b"Pair this browser in Sidepanel.")

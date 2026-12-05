@@ -9,12 +9,22 @@ const token = location.hash.slice(1);
 const webApp = document.documentElement.hasAttribute("data-sidepanel-web");
 let peer;
 let startupTimer;
+let offerID;
 let touchChannel;
 const contacts = new Map();
 let gesture = "tap";
 let scrollDistance = 0;
 
+function releaseSession() {
+  const id = offerID;
+  offerID = null;
+  if (id) void post("/release", { id }, true).catch(() => {});
+}
+
+window.addEventListener("pagehide", releaseSession);
+
 function disconnected(message) {
+  releaseSession();
   clearTimeout(startupTimer);
   endTouch();
   touchChannel = null;
@@ -33,12 +43,13 @@ function disconnected(message) {
   connect.disabled = false;
 }
 
-async function post(path, body) {
+async function post(path, body, keepalive = false) {
   const response = await fetch(path, {
     method: "POST",
     headers: webApp ? { "Content-Type": "application/json" }
       : { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
+    keepalive,
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error(await response.text());
@@ -107,7 +118,11 @@ async function startConnection() {
     };
 
     const { id, type, sdp } = await (await post("/offer")).json();
-    if (peer !== connection) return;
+    if (peer !== connection) {
+      void post("/release", { id }, true).catch(() => {});
+      return;
+    }
+    offerID = id;
     await connection.setRemoteDescription({ type, sdp });
     await connection.setLocalDescription(await connection.createAnswer());
     await gatherCandidates(connection);

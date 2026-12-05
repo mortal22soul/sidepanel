@@ -19,12 +19,14 @@ ApplicationWindow {
     LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
 
-    readonly property bool active: backend.url.length > 0
+    readonly property var state: backend.state
+    readonly property var pending: state.pending || ({})
+    readonly property bool active: !!state.url
     function toggleSession() {
         if (active)
-            backend.stop()
+            backend.command("stop")
         else if (networks.currentValue)
-            backend.start(networks.currentValue, touch.checked)
+            backend.command("start", {address: networks.currentValue, touch: touch.checked})
     }
 
     Shortcut { sequence: "Q"; context: Qt.ApplicationShortcut; onActivated: window.close() }
@@ -35,24 +37,58 @@ ApplicationWindow {
         onActivated: window.toggleSession()
     }
     Shortcut { sequence: "?"; context: Qt.ApplicationShortcut; onActivated: keys.open() }
-    onClosing: backend.stop()
+
+
+    ScrollView {
+        anchors.fill: parent
+        anchors.margins: 20
+        contentWidth: availableWidth
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 28
+        width: window.width - 42
         spacing: 14
 
         Label { text: qsTr("Sidepanel"); font.pixelSize: 32; font.weight: Font.DemiBold }
         Label {
             Layout.fillWidth: true
             text: window.active
-                ? (backend.connected ? qsTr("iPad connected") : qsTr("Open Sidepanel on your iPad"))
+                ? (state.state === "playing" ? qsTr("iPad connected")
+                    : state.state === "negotiating" ? qsTr("Negotiating video…")
+                    : state.state === "waiting for frames" ? qsTr("Waiting for the first frame…")
+                    : qsTr("Open Sidepanel on your iPad"))
                 : qsTr("Use your iPad as a second display.")
             wrapMode: Text.WordWrap
-            color: backend.connected ? theme.accent : "#b9b9c0"
+            color: state.connected ? theme.accent : "#b9b9c0"
         }
 
-        Item { Layout.fillHeight: !window.active }
+        ColumnLayout {
+            visible: !!pending.id
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Pair an iPad only if both values match.\nHost ID %1 · Request %2")
+                    .arg(pending.code || "").arg(pending.reference || "")
+            }
+            RowLayout {
+                Button { text: qsTr("Approve"); onClicked: backend.command("approve", {id: pending.id}) }
+                Button { text: qsTr("Deny"); onClicked: backend.command("deny", {id: pending.id}) }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            CheckBox {
+                Layout.fillWidth: true
+                text: qsTr("Allow paired iPad to start the display")
+                checked: !!state.remote
+                onToggled: backend.command("remote", {enabled: checked})
+            }
+            Button {
+                visible: !!state.paired
+                text: qsTr("Revoke iPad")
+                onClicked: backend.command("revoke")
+            }
+        }
 
         ColumnLayout {
             visible: !window.active
@@ -64,7 +100,7 @@ ApplicationWindow {
                 ComboBox {
                     id: networks
                     Layout.fillWidth: true
-                    model: backend.networks
+                    model: (state.networks || [])
                     textRole: "label"
                     valueRole: "address"
                     Accessible.name: qsTr("Network interface")
@@ -75,29 +111,28 @@ ApplicationWindow {
             CheckBox {
                 id: touch
                 text: qsTr("Allow iPad touch")
-                checked: initialTouch
+                checked: !!state.touch
+                onToggled: backend.command("touch", {enabled: checked})
             }
         }
 
         Image {
             Layout.alignment: Qt.AlignHCenter
-            Layout.fillHeight: true
-            Layout.minimumHeight: 180
-            Layout.maximumHeight: 246
-            Layout.preferredWidth: height
+            Layout.preferredHeight: 170
+            Layout.preferredWidth: 170
             visible: window.active
             fillMode: Image.PreserveAspectFit
             smooth: false
             cache: false
-            source: window.active ? "image://pairing/" + encodeURIComponent(backend.url) : ""
+            source: window.active ? "image://pairing/" + encodeURIComponent(state.url) : ""
             Accessible.name: qsTr("Pairing QR code")
         }
 
         Label {
             Layout.fillWidth: true
-            visible: window.active && backend.pairingCode.length > 0
+            visible: window.active && !!state.code
             textFormat: Text.PlainText
-            text: qsTr("iPad app setup code\n%1").arg(backend.pairingCode)
+            text: qsTr("iPad app setup code\n%1").arg(state.code)
             horizontalAlignment: Text.AlignHCenter
         }
 
@@ -124,20 +159,58 @@ ApplicationWindow {
                     { label: qsTr("Above"), value: "above" },
                     { label: qsTr("Below"), value: "below" }
                 ]
-                currentValue: backend.displayPosition
+                currentValue: state.position || "right"
                 onActivated: {
-                    if (!backend.setDisplayPosition(currentValue))
-                        currentValue = backend.displayPosition
+                    if (!backend.command("placement", {position: currentValue}))
+                        currentValue = state.position || "right"
                 }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label { text: qsTr("Reference display") }
+            ComboBox {
+                Layout.fillWidth: true
+                model: [{label: qsTr("Automatic"), value: ""}].concat(
+                    (state.monitors || []).map(name => ({label: name, value: name})))
+                textRole: "label"
+                valueRole: "value"
+                currentValue: state.reference || ""
+                onActivated: backend.command("reference", {monitor: currentValue})
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Label { text: qsTr("Reconnect hold (seconds)") }
+            SpinBox {
+                value: state.hold ?? 45
+                from: 0
+                to: 120
+                editable: true
+                onValueModified: backend.command("hold", {seconds: value})
+            }
+            Button {
+                text: qsTr("Copy diagnostics")
+                enabled: !!state.diagnostics
+                onClicked: backend.copyDiagnostics()
             }
         }
 
         Label {
             Layout.fillWidth: true
-            visible: backend.status.length > 0
-            text: backend.status
+            visible: !!state.status
+            text: state.status || ""
             wrapMode: Text.WordWrap
             color: "#ff9d98"
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: !!state.usbStatus
+            text: state.usbStatus || ""
+            wrapMode: Text.WordWrap
         }
 
         RowLayout {
@@ -159,11 +232,13 @@ ApplicationWindow {
         }
     }
 
+    }
+
     Dialog {
         id: keys
         anchors.centerIn: parent
         title: qsTr("Keyboard shortcuts")
         standardButtons: Dialog.Close
-        Label { text: qsTr("Space   Start or stop the display\nQ          Quit Sidepanel\n?           Show keyboard shortcuts") }
+        Label { text: qsTr("Space   Start or stop the display\nQ          Close Sidepanel\n?           Show keyboard shortcuts") }
     }
 }

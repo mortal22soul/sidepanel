@@ -18,5 +18,12 @@
   "copy": "Copy link",
   "copied": "Link copied",
   "openApp": "Open app",
-  "qr": "Pairing QR code"
+  "qr": "Pairing QR code",
+  "negotiating": "Negotiating video…",
+  "waiting for frames": "Waiting for the first frame…",
+  "playing": "iPad connected.",
+  "approveHint": "Pair only if both values match. Host ID %1 · Request %2",
+  "approve": "Approve",
+  "deny": "Deny",
+  "remote": "Allow paired iPad to start the display"
 }

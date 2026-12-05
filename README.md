@@ -2,26 +2,26 @@
 
 ![Sidepanel pairing window](docs/pairing.png)
 
-Sidepanel turns an iPad into a second display for Omarchy. It creates a 1280 × 960 Hyprland output and sends it to Safari as H.264 video over WebRTC. The iPad joins from a QR code. You can use the computer’s mouse and keyboard or opt in to touch input from the iPad.
+Sidepanel turns an iPad into a second display for Omarchy. The host creates a 1280 × 960 Hyprland output and sends H.264 video over WebRTC. It supports the native iPad app, a Safari session link, and a USB Home Screen app.
 
-## Start a display
+## Connect an iPad
 
-1. Run `./build/sidepanel` from this directory, or open **Sidepanel** from the Omarchy launcher after installing the package.
-2. Choose the network interface your iPad can reach. To control the display from the iPad, check **Allow iPad touch**, then select **Start display**.
-3. Scan the QR code in the iPad Camera app, open the link in Safari, and tap **Connect**.
-4. Hold the iPad in landscape and tap **Full screen** in the viewer. The 4:3 stream fills a 4:3 display, including the iPad (9th generation).
-5. Use **iPad position** to place the virtual display on the left, right, above, or below your desktop. You can change it while connected, and Sidepanel remembers it for the next session.
-6. Drag a window past that edge onto the iPad. Select **Stop display** to remove the virtual monitor.
+1. Open Sidepanel once from the Omarchy launcher or run `./build/sidepanel`. It starts a background host for the current Hyprland login. Closing the window leaves the host ready.
+2. On the iPad, open the [native viewer](https://github.com/mortal22soul/sidepanel-ipad), grant Local Network access, and choose **Pair**. Compare the host ID and request reference on both devices and approve in the desktop window or quick tray.
+3. On later visits, the paired iPad can start a display automatically. You can disable automatic connection on the iPad or pause viewer starts on the host.
+4. Hold the iPad in landscape, then drag a desktop window onto it. Select **iPad position** and **Reference display** on Omarchy to place it beside a particular monitor. Enable **Allow iPad touch** before starting a display if you want taps, drags, and two-finger vertical scroll.
 
-This version supports one viewer at a time on a trusted local network. WebRTC encrypts the video. The temporary pairing link and signaling use local HTTP. Keep the pairing link private while the display is active. With touch enabled, one finger taps and drags and two fingers scroll vertically. Touch events travel over the paired WebRTC connection. Keep using the computer’s keyboard for typing.
+The desktop window or quick tray can still start a display manually. Select the network interface, choose **Start display**, and open the session's QR link in Safari, then tap **Connect** and **Full screen**. The QR flow also works with the terminal command. It uses local HTTP signaling with a temporary bearer token. WebRTC encrypts the media.
 
-Sidepanel listens on TCP 48080 for the pairing page and UDP 48080 for video. If your firewall blocks inbound connections, allow both ports from the iPad’s local IP address to the desktop’s selected interface.
+The host supports one viewer at a time. **Stop display** removes the output and pauses viewer-initiated starts. Re-enable **Allow paired iPad to start the display** to resume them. A display started by a viewer remains attached for the configurable reconnect hold after the peer is released. Manual displays stay available until stopped.
+
+Use a reachable local network. The iPad needs TCP 48081 for native TLS signaling, TCP 48080 for address probing and legacy browser sessions, and UDP 48080 for video. Scope firewall rules to the trusted interfaces and devices. Bonjour discovery uses Avahi and multicast DNS. Use the host's local IP or resolvable hostname in the iPad app if discovery is unavailable.
 
 ### Wired connections
 
 For a Wi-Fi-only Lightning iPad, a data cable can carry a private USB Ethernet link. The Linux host needs a version of [usbmuxd](https://github.com/libimobiledevice/usbmuxd) that supports `USBMUXD_DEFAULT_DEVICE_MODE=3`, the `cdc_ncm` kernel driver, and IPv4 addressing on the iPad’s USB Ethernet interface. The iPad requests its address over DHCP. On hosts that expose two Apple NCM interfaces, use the primary one for network traffic. You can give the iPad a local DHCP lease without advertising an internet gateway. [USB networking protocol and Linux driver details](https://www.synacktiv.com/en/publications/ios-a-journey-in-the-usb-networking-stack.html)
 
-Once the USB link is up, refresh Sidepanel’s interface list, select **USB Ethernet**, start the display, and open the new QR link on the iPad. As with Wi-Fi, the firewall must allow TCP and UDP 48080 from the iPad’s address on that interface.
+Use `192.168.240.1/24` on the host for automatic USB probing and the default Home Screen origin. Check that the iPad appears on USB, Linux exposes a separate Ethernet interface with an IPv4 address, and the iPad obtains a DHCP lease. A detected iPad with no USB interface points to cable trust, device mode or the CDC NCM driver. A link with IPv4 on the host and no iPad lease points to DHCP or interface selection. Turn off iPad Wi-Fi and use **Copy diagnostics** on the host after connecting to confirm the media route is USB Ethernet.
 
 A powered Apple Lightning to USB 3 Camera Adapter plus a supported USB Ethernet adapter can also connect the iPad to a wired network. [Apple’s compatible adapters](https://support.apple.com/en-us/111811)
 
@@ -43,17 +43,19 @@ With Sidepanel installed, copy the optional widget to your Omarchy plugins and p
 
 ```sh
 mkdir -p ~/.config/omarchy/plugins
-cp -r contrib/omarchy/local.sidepanel ~/.config/omarchy/plugins/
+cp -r /usr/share/sidepanel/contrib/omarchy/local.sidepanel ~/.config/omarchy/plugins/
 omarchy plugin enable local.sidepanel --section tray
 ```
 
-Open Sidepanel from the app menu once per Hyprland session to reveal its cast icon in the quick tray. Click it to choose a network, start or stop the display, and scan or copy the pairing link. The display stays active when you close the popover. Use **Open app** for the desktop window and display placement settings. The widget uses Python 3, systemd user services, `ip`, `ss`, `qrencode`, and `wl-copy`.
+Open Sidepanel from the app menu once per Hyprland session to reveal its cast icon in the quick tray. Use it to approve pairing, control viewer starts, stop the display, or copy the Safari link. The desktop window has placement, reconnect hold, revocation and diagnostics controls. If you already installed the widget, refresh it from the new package or repository before using the new host. The widget uses Python 3, `qrencode`, and `wl-copy`.
 
-### Connect the native iPad app
+### Host startup and trust
 
-Start the display and open Sidepanel on the iPad. The iPad finds the active session using Bonjour or the default USB address `192.168.240.1`. On the first connection, choose **Pair** and enter the setup code from the desktop window or quick tray. After pairing, opening the iPad app connects to that computer whenever it has an active session.
+The launcher starts `sidepanel-host.service` through the systemd user manager and passes the current compositor environment. The service restarts after failure and exits after the Hyprland session ends. To start it at login, copy `/usr/share/sidepanel/sidepanel-autostart.desktop` to your XDG autostart directory or run `sidepanel --ensure-host` from your existing Hyprland session startup. The quick tray icon still appears after opening the window.
 
-Native signaling uses TLS on TCP `48081`. Avahi must run on the host for Bonjour discovery. A new pairing replaces the previous iPad credential. To revoke pairing on the host, remove the `viewer` file from the host's Sidepanel `pairing` configuration directory and restart the display. The QR code and TCP `48080` client remain available for Safari.
+Use **Revoke iPad** in the desktop window to remove the native iPad credential. Host identity and trust persist across restarts and upgrades. If the host identity is reset, approve a new pairing. Keychain data can survive reinstalling the iPad app. Use **Forget paired computer** on the iPad for a fresh enrollment.
+
+`sidepanel --listen <local-ipv4>` remains a standalone session for terminal users. It requires the host ports to be free. Use `systemctl --user stop sidepanel-host.service` before opening a standalone session if the background host is running.
 
 ### Sidepanel Home Screen app over USB
 
@@ -62,7 +64,7 @@ Native signaling uses TLS on TCP `48081`. Avahi must run on the host for Bonjour
 3. Open `https://192.168.240.1:48082/` in Safari. Use **Share → Add to Home Screen**, with **Open as Web App** enabled if offered. Open the Home Screen icon.
 4. Start a display with **USB Ethernet** from the Sidepanel quick tray. Enter its current setup code once in the web app. Later launches reuse that pairing and wait for the USB display automatically.
 
-The web server stays up between display sessions. It uses the quick tray's display session at the default USB address and keeps a separate pairing from the native iPad app. Pairing a new browser replaces the last browser pairing. To revoke access, remove `browser` from `$XDG_DATA_HOME/sidepanel-web` or `~/.local/share/sidepanel-web`. Rerun `./bin/install-web` to update the app or renew the HTTPS certificate. Keep the CA private key on the host.
+The web server stays up between display sessions. It uses the host's display session at the default USB address and keeps a separate pairing from the native iPad app. Pairing a new browser replaces the last browser pairing. To revoke access, remove `browser` from `$XDG_DATA_HOME/sidepanel-web` or `~/.local/share/sidepanel-web`. Rerun `./bin/install-web` to update the app or renew the HTTPS certificate. Keep the CA private key on the host.
 
 | Key | Action |
 | --- | --- |
@@ -74,4 +76,8 @@ The web server stays up between display sessions. It uses the quick tray's displ
 
 Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later installed. The test adds a temporary virtual output, checks that unauthenticated pairing requests are rejected, decodes video on the initial connection and after reconnecting, enters and leaves full screen, and verifies that the output is removed on exit. Run `./bin/test --touch` to include full-screen touch input. To test a specific network interface on the host, pass its IPv4 address to `./bin/test`.
 
-Run `python3 tests/pairing.py <local-ipv4>` after building to check native iPad enrollment and authorization across two host sessions.
+Run `./bin/test --pwa` to exercise the HTTPS gateway and browser credential across two connections in Chromium.
+
+With no Sidepanel host running, run `python3 tests/pairing.py <local-ipv4>` for legacy native enrollment and `python3 tests/host.py` for idle discovery, desktop approval and denial, authorization across restarts, busy handling, reconnect hold and revocation.
+
+For physical acceptance, record the host version, iPadOS version, selected route and first-frame timing. Run ten launches per transport after one approval, including host logout, iPad restart, cable reseat and Wi-Fi loss. Turn Wi-Fi off for the Lightning runs. Proposed P0 target is a 95th-percentile first frame under five seconds from opening the paired viewer.

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
+import { createConnection } from "node:net";
+import { createHash, X509Certificate } from "node:crypto";
 import { createInterface } from "node:readline";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,6 +43,19 @@ function streamUrl(child) {
   });
 }
 
+async function hostControl(action, options = {}) {
+  const socket = createConnection(join(process.env.XDG_RUNTIME_DIR, "sidepanel-host.sock"));
+  try {
+    await once(socket, "connect");
+    const lines = createInterface({ input: socket });
+    socket.write(JSON.stringify({ action, ...options }) + "\n");
+    const [line] = await once(lines, "line");
+    return JSON.parse(line);
+  } finally {
+    socket.destroy();
+  }
+}
+
 async function connectDevTools(endpoint) {
   const socket = new WebSocket(endpoint);
   await once(socket, "open");
@@ -68,16 +83,37 @@ async function connectDevTools(endpoint) {
 
 const args = process.argv.slice(2);
 const touch = args.includes("--touch");
-const address = args.find((argument) => argument !== "--touch") ?? "127.0.0.1";
+const pwa = args.includes("--pwa");
+const address = args.find((argument) => !argument.startsWith("--")) ?? "127.0.0.1";
 const baseOutputs = new Set(monitors().map(({ name }) => name));
 const profile = await mkdtemp(join(tmpdir(), "sidepanel-test-"));
-const sidepanel = spawn("./build/sidepanel", ["--listen", address, ...(touch ? ["--touch"] : [])], {
-  stdio: ["ignore", "pipe", "inherit"],
-});
+const env = { ...process.env, XDG_CONFIG_HOME: profile, XDG_DATA_HOME: profile };
+const sidepanel = spawn("./build/sidepanel",
+  pwa ? ["--host"] : ["--listen", address, ...(touch ? ["--touch"] : [])], {
+    env, stdio: ["ignore", "pipe", "inherit"],
+  });
+let gateway;
 let browser;
 let devtools;
 try {
-  const url = await streamUrl(sidepanel);
+  let url;
+  let setupCode;
+  let certificatePin;
+  if (pwa) {
+    await until(() => hostControl("status"), "Persistent host did not start");
+    const state = await hostControl("start", { address, touch });
+    assert.ok(state.ok);
+    url = new URL(state.url);
+    setupCode = state.code;
+    const port = "48182";
+    gateway = spawn("python3", ["web/server.py", "--address", address, "--port", port], { env, stdio: "inherit" });
+    const certPath = join(profile, "sidepanel-web", "server.crt");
+    const key = new X509Certificate(await until(() => readFile(certPath), "Web certificate was not created"))
+      .publicKey.export({ type: "spki", format: "der" });
+    certificatePin = createHash("sha256").update(key).digest("base64");
+  } else {
+    url = await streamUrl(sidepanel);
+  }
   const added = monitors().filter(({ name }) => !baseOutputs.has(name));
   assert.equal(added.length, 1);
   assert.equal(added[0].mirrorOf, "none");
@@ -85,33 +121,37 @@ try {
   const request = { method: "POST", signal: AbortSignal.timeout(3000) };
   assert.equal((await fetch(new URL("/offer", url), request)).status, 401);
   assert.equal(url.port, "48080", "The pairing page must use the firewall's fixed port");
-  const offer = await fetch(new URL("/offer", url), {
-    ...request,
-    headers: { Authorization: "Bearer " + url.hash.slice(1) },
-  });
-  assert.equal(offer.status, 200);
-  const { sdp } = await offer.json();
-  assert.equal(/^m=application /m.test(sdp), touch);
-  const candidates = sdp.split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
-  assert.ok(candidates.length > 0, "The offer must advertise a reachable ICE candidate");
-  for (const candidate of candidates) {
-    const [, , protocol, , , port] = candidate.split(" ");
-    assert.equal(protocol.toLowerCase(), "udp");
-    assert.equal(port, url.port, "WebRTC must use the same numeric port as the pairing page");
-  }
+  if (!pwa) {
+    const offer = await fetch(new URL("/offer", url), {
+      ...request,
+      headers: { Authorization: "Bearer " + url.hash.slice(1) },
+    });
+    assert.equal(offer.status, 200);
+    const { sdp } = await offer.json();
+    assert.equal(/^m=application /m.test(sdp), touch);
+    const candidates = sdp.split(/\r?\n/).filter((line) => line.startsWith("a=candidate:"));
+    assert.ok(candidates.length > 0, "The offer must advertise a reachable ICE candidate");
+    for (const candidate of candidates) {
+      const [, , protocol, , , port] = candidate.split(" ");
+      assert.equal(protocol.toLowerCase(), "udp");
+      assert.equal(port, url.port, "WebRTC must use the same numeric port as the pairing page");
+    }
 
+  }
+  const viewerURL = pwa ? "https://" + address + ":48182/" : url.href;
   browser = spawn("chromium", [
     "--headless", "--no-first-run", "--disable-background-networking",
-    "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
+    "--remote-debugging-port=0", "--user-data-dir=" + join(profile, "chromium"),
+    ...(certificatePin ? ["--ignore-certificate-errors-spki-list=" + certificatePin] : []), "about:blank",
   ], { stdio: "ignore" });
 
   const devtoolsPort = await until(async () => {
-    const file = await readFile(join(profile, "DevToolsActivePort"), "utf8");
+    const file = await readFile(join(profile, "chromium", "DevToolsActivePort"), "utf8");
     return Number(file.split("\n")[0]);
   }, "Chromium did not start");
   const tabs = await (await fetch("http://127.0.0.1:" + devtoolsPort + "/json/list")).json();
   devtools = await connectDevTools(tabs.find(({ type }) => type === "page").webSocketDebuggerUrl);
-  await devtools.send("Page.navigate", { url: url.href });
+  await devtools.send("Page.navigate", { url: viewerURL });
 
   async function evaluate(expression) {
     const response = await devtools.send("Runtime.evaluate", { expression, returnByValue: true });
@@ -120,7 +160,17 @@ try {
   }
 
   async function play() {
-    await until(() => evaluate(`document.readyState === "complete" && Boolean(document.querySelector("#connect")) &&
+    if (pwa && setupCode) {
+      await until(() => evaluate(`(() => {
+        const pairing = document.querySelector("#pairing");
+        if (!pairing || pairing.hidden) return false;
+        document.querySelector("#code").value = ${JSON.stringify(setupCode)};
+        pairing.requestSubmit();
+        return true;
+      })()`), "Web viewer did not offer pairing");
+      setupCode = null;
+    }
+    if (!pwa) await until(() => evaluate(`document.readyState === "complete" && Boolean(document.querySelector("#connect")) &&
       (document.querySelector("#connect").click(), true)`), "Viewer did not load");
     try {
       return await until(() => evaluate(`(() => {
@@ -204,7 +254,7 @@ try {
 
   await devtools.send("Page.navigate", { url: "about:blank" });
   await until(() => evaluate('location.href === "about:blank"'), "Viewer did not close");
-  await devtools.send("Page.navigate", { url: url.href });
+  await devtools.send("Page.navigate", { url: viewerURL });
   const reopened = await play();
   assert.deepEqual([reopened.width, reopened.height], [1280, 960]);
   console.log("Chromium decoded 1280 × 960 frames on the initial connection and after reconnecting.");
@@ -213,6 +263,10 @@ try {
   if (browser && browser.exitCode === null && browser.signalCode === null) {
     browser.kill();
     await once(browser, "exit");
+  }
+  if (gateway && gateway.exitCode === null && gateway.signalCode === null) {
+    gateway.kill();
+    await once(gateway, "exit");
   }
   if (sidepanel.exitCode === null && sidepanel.signalCode === null) {
     sidepanel.kill();

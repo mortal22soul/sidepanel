@@ -1,0 +1,130 @@
+"""Exercise the persistent service through its real control and network endpoints."""
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+
+from pairing import request
+
+
+ADDRESS = "127.0.0.1"
+SOCKET = Path(os.environ["XDG_RUNTIME_DIR"]) / "sidepanel-host.sock"
+
+
+def control(action="status", **options):
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(8)
+        client.connect(str(SOCKET))
+        client.sendall(json.dumps({"action": action, **options}).encode() + b"\n")
+        with client.makefile("rb") as response:
+            return json.loads(response.readline(65536))
+
+
+def until(check, timeout=6):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.15)
+    raise AssertionError("Sidepanel did not reach the expected state")
+
+
+def outputs():
+    data = subprocess.check_output(["hyprctl", "-j", "monitors"])
+    return {monitor["name"] for monitor in json.loads(data)}
+
+
+@contextmanager
+def running(config):
+    assert not SOCKET.exists(), "Stop the existing Sidepanel host before starting this test"
+    with subprocess.Popen(["./build/sidepanel", "--host"], env=os.environ | {
+        "QT_QPA_PLATFORM": "offscreen", "XDG_CONFIG_HOME": str(config),
+    }) as process:
+        try:
+            until(lambda: control().get("ok"))
+            yield
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                assert process.wait(timeout=10) == 0
+
+
+def main():
+    base = outputs()
+    credential = secrets.token_hex(32)
+    other = secrets.token_hex(32)
+    with tempfile.TemporaryDirectory(prefix="sidepanel-host-test-") as config:
+        with running(config):
+            assert control()["state"] == "idle" and outputs() == base
+            discovery = json.loads(request(ADDRESS, "/discover")[1])
+            fingerprint = discovery["id"]
+            assert discovery["version"] == 2
+
+            def post(path, token=credential, **payload):
+                return request(ADDRESS, path, payload=payload, credential=token, fingerprint=fingerprint)
+
+            assert post("/offer", other)[0] == 401 and outputs() == base
+            status, body = post("/enrollment", other)
+            denied = json.loads(body)
+            assert status == 202 and control()["pending"] == denied
+            assert control("deny", id=denied["id"])["ok"]
+            assert post("/enrollment/claim", other, id=denied["id"])[0] == 403
+            assert post("/enrollment")[0] == 429
+            time.sleep(5)
+
+            status, body = post("/enrollment")
+            approval = json.loads(body)
+            assert status == 202 and control()["pending"] == approval
+            assert approval["code"].replace("-", "").lower() == fingerprint[:16]
+            assert post("/enrollment", other)[0] == 409
+            assert post("/enrollment/claim", id=approval["id"])[0] == 202
+            assert not control("approve", id=denied["id"])["ok"]
+            assert control("approve", id=approval["id"])["ok"]
+            assert post("/enrollment/claim", other, id=approval["id"])[0] == 404
+            assert post("/enrollment/claim", id=approval["id"])[0] == 204
+            assert control()["paired"] and outputs() == base
+            assert post("/enrollment/claim", id=approval["id"])[0] == 404
+
+            assert control("hold", seconds=3)["ok"]
+            assert post("/offer")[0] == 425
+            until(lambda: control().get("url"))
+            status, offer = post("/offer")
+            offer_id = json.loads(offer)["id"]
+            assert status == 200 and len(outputs() - base) == 1
+            assert post("/offer")[0] == 409
+            assert post("/release", other, id=offer_id)[0] == 401
+            assert post("/release", id=offer_id)[0] == 204
+            held = outputs()
+            status, offer = post("/offer")
+            assert status == 200 and outputs() == held
+            assert post("/release", id=json.loads(offer)["id"])[0] == 204
+            until(lambda: outputs() == base)
+            assert control()["state"] == "idle"
+            assert control("stop")["ok"]
+            assert post("/offer")[0] == 403 and outputs() == base
+
+        with running(config):
+            assert control()["paired"] and not control()["remote"]
+            assert post("/offer")[0] == 403
+            assert control("remote", enabled=True)["ok"]
+            assert post("/offer")[0] == 425
+            until(lambda: control().get("url"))
+            assert post("/offer")[0] == 200
+            assert control("revoke")["ok"]
+            assert post("/offer")[0] == 401 and outputs() == base
+    assert outputs() == base
+    print("Verified idle discovery, approval, busy state, display hold, restart, and revocation.")
+
+
+if __name__ == "__main__":
+    main()

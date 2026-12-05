@@ -2,8 +2,13 @@
 
 #include <QClipboard>
 #include <QFileInfo>
+#include <QFile>
 #include <QGuiApplication>
 #include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QDir>
 #include <QNetworkInterface>
 #include <QRandomGenerator>
 #include <QSettings>
@@ -13,8 +18,21 @@
 #include <qrencode.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace {
+bool appleTabletAttached() {
+    const QDir usb("/sys/bus/usb/devices");
+    for (const auto &device : usb.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        QFile vendor(usb.filePath(device + "/idVendor"));
+        QFile product(usb.filePath(device + "/product"));
+        if (vendor.open(QIODevice::ReadOnly) && vendor.read(8).trimmed() == "05ac" &&
+            product.open(QIODevice::ReadOnly) && product.read(80).contains("iPad"))
+            return true;
+    }
+    return false;
+}
+
 QString hyprlandPosition(const QString &position) {
     if (position == "above")
         return QStringLiteral("auto-up");
@@ -57,11 +75,144 @@ Backend::Backend(QObject *parent) : QObject(parent) {
         if (error == QProcess::FailedToStart && !m_stopping)
             fail(tr("Could not start FFmpeg."));
     });
+    const QSettings settings;
+    m_reference = settings.value("referenceMonitor").toString();
+    m_remoteEnabled = settings.value("remoteStarts", true).toBool();
+    m_allowTouch = settings.value("allowTouch", false).toBool();
+    m_holdSeconds = qBound(0, settings.value("holdSeconds", 45).toInt(), 120);
     refreshNetworks();
 }
 
 Backend::~Backend() {
     stop();
+}
+
+bool Backend::serve() {
+    if (!m_viewer.listen([this](QString address, QByteArray credential) {
+        QMetaObject::invokeMethod(this, [this, address, credential] { requestDisplay(address, credential); },
+                                  Qt::QueuedConnection);
+    }))
+        return false;
+    m_viewer.setRemoteEnabled(m_remoteEnabled);
+    for (const auto &entry : monitors()) {
+        const auto name = entry.toMap().value("name").toString();
+        if (QRegularExpression("^sidepanel-host-[a-f0-9]{8}$").match(name).hasMatch())
+            hyprctl({"output", "remove", name});
+    }
+    auto maintain = [this] {
+        const auto socket = QStringLiteral("%1/hypr/%2/.socket.sock")
+            .arg(qEnvironmentVariable("XDG_RUNTIME_DIR"), qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE"));
+        if (!QFileInfo::exists(socket)) {
+            QCoreApplication::quit();
+            return;
+        }
+        refreshNetworks();
+        QStringList names;
+        for (const auto &entry : monitors()) {
+            const auto name = entry.toMap().value("name").toString();
+            if (!name.startsWith("sidepanel-"))
+                names.append(name);
+        }
+        m_monitorNames = std::move(names);
+        m_viewer.advertise(addresses());
+        m_viewer.expirePeer();
+        if (!m_remoteOutput || m_viewer.hasPeer()) {
+            m_idle.invalidate();
+        } else if (!m_idle.isValid()) {
+            m_idle.start();
+        } else if (m_idle.elapsed() >= m_holdSeconds * 1000) {
+            stop();
+        }
+        emit changed();
+    };
+    connect(&m_maintenance, &QTimer::timeout, this, maintain);
+    maintain();
+    m_maintenance.start(1000);
+    return true;
+}
+
+QStringList Backend::addresses() const {
+    QStringList result;
+    QSet<QString> interfaces;
+    for (const auto &entry : m_networks) {
+        const auto choice = entry.toMap();
+        if (interfaces.contains(choice["name"].toString()))
+            continue;
+        interfaces.insert(choice["name"].toString());
+        result.append(choice["address"].toString());
+    }
+    return result;
+}
+
+void Backend::requestDisplay(const QString &address, const QByteArray &credential) {
+    if (!m_remoteEnabled || !m_viewer.authorizes(credential) || m_viewer.hasPeer())
+        return;
+    if (!m_output.isEmpty()) {
+        if (m_viewer.address() != address && !m_viewer.start(address, m_capture.touchAvailable()))
+            m_viewer.setError(tr("The viewer could not switch interfaces."));
+        return;
+    }
+    if (start(address, m_allowTouch)) {
+        m_remoteOutput = true;
+        m_idle.start();
+    } else {
+        m_viewer.setError(m_status);
+    }
+}
+
+void Backend::setRemoteEnabled(bool enabled) {
+    m_remoteEnabled = enabled;
+    m_viewer.setRemoteEnabled(enabled);
+    QSettings().setValue("remoteStarts", enabled);
+    emit changed();
+}
+
+void Backend::setHoldSeconds(int seconds) {
+    m_holdSeconds = qBound(0, seconds, 120);
+    QSettings().setValue("holdSeconds", m_holdSeconds);
+    emit changed();
+}
+
+void Backend::setTouch(bool touch) {
+    m_allowTouch = touch;
+    QSettings().setValue("allowTouch", touch);
+    emit changed();
+}
+
+bool Backend::revoke() {
+    if (!m_viewer.revoke())
+        return false;
+    if (m_remoteOutput)
+        stop();
+    emit changed();
+    return true;
+}
+
+QJsonObject Backend::snapshot() const {
+    const auto address = m_viewer.address();
+    const auto route = m_viewer.route();
+    QString transport;
+    bool usbAvailable = false;
+    for (const auto &entry : m_networks) {
+        const auto choice = entry.toMap();
+        usbAvailable |= choice["usb"].toBool();
+        if (!route.isEmpty() && route == choice["address"].toString())
+            transport = choice["usb"].toBool() ? "USB Ethernet" : choice["name"].toString();
+    }
+    const auto state = m_output.isEmpty() ? (m_status.isEmpty() ? "idle" : "failed") :
+        (m_connected ? (m_frame.isValid() ? "playing" : "waiting for frames") :
+            (m_viewer.hasPeer() ? "negotiating" : "active"));
+    const auto diagnostics = tr("Host: %1\nInterface: %2\nMedia route: %3\nOutput: %4\nEncoder: %5\nEncoded FPS: %6")
+        .arg(state, address, transport, m_output.isEmpty() ? tr("none") : QStringLiteral("1280×960 @ 60 Hz"),
+             m_connected ? QStringLiteral("H.264 (x264)") : tr("idle"), QString::number(m_fps));
+    const auto usbStatus = !usbAvailable && appleTabletAttached()
+        ? tr("iPad detected on USB. Check cable trust, CDC NCM support, and USB IPv4/DHCP setup.")
+        : QString();
+    return {{"url", url()}, {"usbStatus", usbStatus}, {"code", pairingCode()}, {"state", state}, {"status", status()},
+            {"connected", connected()}, {"position", displayPosition()}, {"reference", m_reference},
+            {"networks", QJsonArray::fromVariantList(m_networks)},
+            {"paired", m_viewer.paired()}, {"pending", m_viewer.pending()}, {"remote", m_remoteEnabled},
+            {"hold", m_holdSeconds}, {"monitors", QJsonArray::fromStringList(m_monitorNames)}, {"touch", m_allowTouch}, {"diagnostics", diagnostics}};
 }
 
 void Backend::refreshNetworks() {
@@ -81,7 +232,7 @@ void Backend::refreshNetworks() {
             const bool usb = ethernet && device.contains("/usb");
             const auto label = usb ? tr("USB Ethernet · %1").arg(address)
                                    : tr("%1 · %2").arg(interface.humanReadableName(), address);
-            const QVariantMap choice{{"address", address}, {"label", label}};
+            const QVariantMap choice{{"address", address}, {"label", label}, {"name", interface.name()}, {"usb", usb}};
             if (usb)
                 usbChoices.append(choice);
             else if (ethernet || interface.type() == QNetworkInterface::Wifi)
@@ -90,8 +241,11 @@ void Backend::refreshNetworks() {
                 choices.append(choice);
         }
     }
-    m_networks = usbChoices + choices;
-    emit networksChanged();
+    const auto all = usbChoices + choices;
+    if (m_networks != all) {
+        m_networks = all;
+        emit networksChanged();
+    }
 }
 
 bool Backend::hyprctl(const QStringList &args) const {
@@ -106,10 +260,54 @@ bool Backend::hyprctl(const QStringList &args) const {
            process.readAllStandardOutput().trimmed() == "ok";
 }
 
+QVariantList Backend::monitors() const {
+    QProcess process;
+    process.start("hyprctl", {"-j", "monitors"});
+    if (!process.waitForFinished(850))
+        return {};
+    return QJsonDocument::fromJson(process.readAllStandardOutput()).array().toVariantList();
+}
+
 bool Backend::applyDisplayPosition(const QString &position) const {
+    QString offset = hyprlandPosition(position);
+    QVariantMap reference;
+    const auto monitors = this->monitors();
+    for (const auto &entry : monitors) {
+        const auto monitor = entry.toMap();
+        const auto name = monitor["name"].toString();
+        if (name.startsWith("sidepanel-"))
+            continue;
+        if (name == m_reference) {
+            reference = monitor;
+            break;
+        }
+        if (reference.isEmpty() || monitor["focused"].toBool())
+            reference = monitor;
+    }
+    if (!reference.isEmpty()) {
+        const auto rotation = reference["transform"].toInt() % 2;
+        const auto scale = qMax(0.1, reference["scale"].toDouble());
+        const auto width = qRound(reference[rotation ? "height" : "width"].toDouble() / scale);
+        const auto height = qRound(reference[rotation ? "width" : "height"].toDouble() / scale);
+        const auto x = reference["x"].toInt() + (position == "right" ? width : position == "left" ? -1280 : 0);
+        const auto y = reference["y"].toInt() + (position == "below" ? height : position == "above" ? -960 : 0);
+        offset = QStringLiteral("%1x%2").arg(x).arg(y);
+    }
     const auto rule = QStringLiteral("hl.monitor({output='%1',mode='1280x960@60',position='%2',scale=1})")
-                          .arg(m_output, hyprlandPosition(position));
+                          .arg(m_output, offset);
     return hyprctl({"eval", rule});
+}
+
+bool Backend::setReference(const QString &reference) {
+    if (reference.size() > 128 || reference.contains(QChar::Null))
+        return false;
+    const auto previous = std::exchange(m_reference, reference);
+    if (!m_output.isEmpty() && !applyDisplayPosition(m_displayPosition)) {
+        m_reference = previous;
+        return false;
+    }
+    QSettings().setValue("referenceMonitor", m_reference);
+    return true;
 }
 
 bool Backend::setDisplayPosition(const QString &position) {
@@ -147,7 +345,8 @@ bool Backend::start(const QString &address, bool touch) {
         return false;
     }
 
-    const auto name = QStringLiteral("sidepanel-%1").arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
+    const auto name = (m_maintenance.isActive() ? QStringLiteral("sidepanel-host-%1")
+                                               : QStringLiteral("sidepanel-%1")).arg(QRandomGenerator::system()->generate(), 8, 16, QLatin1Char('0'));
     if (!hyprctl({"output", "create", "headless", name})) {
         fail(tr("Hyprland could not create a virtual display."));
         return false;
@@ -188,12 +387,18 @@ void Backend::stopEncoder() {
     }
     m_video.clear();
     m_clock.invalidate();
+    m_rateWindow.invalidate();
+    m_frame.invalidate();
+    m_frames = m_fps = 0;
 }
 
 void Backend::stop() {
     m_stopping = true;
     m_tick.stop();
+    m_capture.sendTouch({TouchEvent::Kind::Cancel});
     m_viewer.stop();
+    m_remoteOutput = false;
+    m_idle.invalidate();
     m_connected = false;
     stopEncoder();
     m_capture.close();
@@ -231,6 +436,7 @@ void Backend::tick() {
         m_connected = viewerConnected;
         if (m_connected) {
             m_clock.start();
+            m_rateWindow.start();
             m_encoder.start("ffmpeg", {
                 "-hide_banner", "-loglevel", "error", "-filter_threads", "1",
                 "-f", "rawvideo", "-pix_fmt", "bgra", "-video_size", "1280x960",
@@ -249,6 +455,11 @@ void Backend::tick() {
     if (!m_connected)
         return;
 
+    if ((m_frame.isValid() ? m_frame.elapsed() : m_clock.elapsed()) > 6000) {
+        fail(tr("No encoded frames arrived. Check capture permissions and reconnect."));
+        m_viewer.setError(m_status);
+        return;
+    }
     // Keep one raw frame at most in Qt's pipe queue when the encoder is busy.
     if (!m_pixels.isEmpty() && m_encoder.state() == QProcess::Running &&
         m_encoder.bytesToWrite() == 0)
@@ -267,6 +478,12 @@ void Backend::readVideo() {
     auto nextFrame = m_video.indexOf(delimiter, delimiter.size());
     while (nextFrame >= 0) {
         m_viewer.sendFrame(QByteArrayView(m_video).first(nextFrame), m_clock.elapsed());
+        m_frame.start();
+        ++m_frames;
+        if (m_rateWindow.elapsed() >= 1000) {
+            m_fps = qRound(1000.0 * m_frames / m_rateWindow.restart());
+            m_frames = 0;
+        }
         m_video.remove(0, nextFrame);
         nextFrame = m_video.indexOf(delimiter, delimiter.size());
     }

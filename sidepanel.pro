@@ -5,8 +5,8 @@ LIBS += -ldatachannel
 TEMPLATE = app
 TARGET = sidepanel
 
-SOURCES += src/main.cpp src/backend.cpp src/capture.cpp src/viewer.cpp src/theme.cpp src/pairing.cpp
-HEADERS += src/backend.h src/capture.h src/viewer.h src/theme.h src/touch.h src/pairing.h
+SOURCES += src/main.cpp src/backend.cpp src/capture.cpp src/viewer.cpp src/theme.cpp src/pairing.cpp src/hostcontrol.cpp
+HEADERS += src/backend.h src/capture.h src/viewer.h src/theme.h src/touch.h src/pairing.h src/hostcontrol.h
 RESOURCES += src/resources.qrc
 
 PROTOCOLS = $$system(pkg-config --variable=pkgdatadir wayland-protocols)/staging
