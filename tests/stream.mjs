@@ -291,6 +291,34 @@ try {
     await evaluate('document.querySelector("#connect").click()');
     const resumed = await play();
     assert.deepEqual([resumed.width, resumed.height], [1280, 960]);
+
+    const children = await readFile(`/proc/${sidepanel.pid}/task/${sidepanel.pid}/children`, "utf8");
+    let encoder;
+    for (const child of children.match(/\d+/g) ?? []) {
+      try {
+        if ((await readFile(`/proc/${child}/comm`, "utf8")).trim() === "ffmpeg") {
+          encoder = Number(child);
+          break;
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
+    assert.ok(encoder, "Could not find the test host's FFmpeg process");
+    process.kill(encoder, "SIGSTOP");
+    const failure = await until(async () => {
+      const state = await hostControl("status");
+      return state.state === "failed" && state;
+    }, "The host did not report the stalled encoder", 12_000);
+    assert.match(failure.status, /No encoded frames arrived/);
+    assert.deepEqual(new Set(monitors().map(({ name }) => name)), baseOutputs);
+    assert.throws(() => process.kill(encoder, 0), { code: "ESRCH" });
+
+    assert.ok((await hostControl("start", { address, touch })).ok);
+    await devtools.send("Page.navigate", { url: viewerURL });
+    const recovered = await play();
+    assert.deepEqual([recovered.width, recovered.height], [1280, 960]);
+    console.log("A stalled encoder released the output, and the paired viewer recovered after restarting the display.");
   }
 } finally {
   devtools?.close();
