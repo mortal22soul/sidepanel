@@ -220,15 +220,22 @@ try {
     }
     async function touchInput(type, ...touchPoints) {
       await devtools.send("Input.dispatchTouchEvent", { type, touchPoints });
+      // Chromium can coalesce moves injected within the same rendered frame.
+      await delay(90);
     }
     async function cursorArrives(x, y, message) {
-      const output = added[0];
-      await until(() => {
-        const [cursorX, cursorY] = execFileSync("hyprctl", ["cursorpos"], { encoding: "utf8" }).trim()
-          .split(",").map(Number);
-        return Math.abs(cursorX - (output.x + output.width * x)) < 6 &&
-          Math.abs(cursorY - (output.y + output.height * y)) < 6;
-      }, message, 4000);
+      const output = monitors().find(({ name }) => name === added[0].name);
+      const expected = [output.x + output.width * x, output.y + output.height * y];
+      let cursor;
+      try {
+        await until(() => {
+          cursor = execFileSync("hyprctl", ["cursorpos"], { encoding: "utf8" }).trim()
+            .split(",").map(Number);
+          return cursor.every((coordinate, axis) => Math.abs(coordinate - expected[axis]) < 6);
+        }, message, 4000);
+      } catch (error) {
+        throw new Error(`${message}. Expected cursor ${expected}, got ${cursor}.`, { cause: error });
+      }
     }
     await touchInput("touchStart", touchPoint(0.25, 0.25));
     await touchInput("touchEnd");

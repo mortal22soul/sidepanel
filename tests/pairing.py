@@ -68,6 +68,7 @@ def main(address):
         with running_host(address, config) as (link, code):
             status, body = request(address, "/discover")
             assert status == 200
+            assert json.loads(body)["version"] == 1
             fingerprint = json.loads(body)["id"]
             assert code.replace("-", "").lower().startswith(fingerprint[:16])
             pin = code.rsplit("-", 1)[1]

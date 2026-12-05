@@ -9,7 +9,7 @@ Sidepanel turns an iPad into a second display for Omarchy. The host creates a 12
 1. Open Sidepanel once from the Omarchy launcher or run `./build/sidepanel`. It starts a background host for the current Hyprland login. Closing the window leaves the host ready.
 2. On the iPad, open the [native viewer](https://github.com/mortal22soul/sidepanel-ipad), grant Local Network access, and choose **Pair**. Compare the host ID and request reference on both devices and approve in the desktop window or quick tray.
 3. On later visits, the paired iPad can start a display automatically. You can disable automatic connection on the iPad or pause viewer starts on the host.
-4. Hold the iPad in landscape, then drag a desktop window onto it. Select **iPad position** and **Reference display** on Omarchy to place it beside a particular monitor. Enable **Allow iPad touch** before starting a display if you want taps, drags, and two-finger vertical scroll.
+4. Hold the iPad in landscape, then drag a desktop window onto it. Select **iPad position** and **Reference display** on Omarchy to place it beside a particular monitor. Explicit reference placement works with fixed monitor layouts. If Hyprland repositions an automatic reference, Sidepanel falls back to compositor-managed placement. Enable **Allow iPad touch** before starting a display if you want taps, drags, and two-finger vertical scroll.
 
 The desktop window or quick tray can still start a display manually. Select the network interface, choose **Start display**, and open the session's QR link in Safari, then tap **Connect** and **Full screen**. The QR flow also works with the terminal command. It uses local HTTP signaling with a temporary bearer token. WebRTC encrypts the media.
 

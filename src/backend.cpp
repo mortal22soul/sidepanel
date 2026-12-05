@@ -269,33 +269,49 @@ QVariantList Backend::monitors() const {
 }
 
 bool Backend::applyDisplayPosition(const QString &position) const {
-    QString offset = hyprlandPosition(position);
+    const auto apply = [this](const QString &offset) {
+        const auto rule = QStringLiteral("hl.monitor({output='%1',mode='1280x960@60',position='%2',scale=1})")
+                              .arg(m_output, offset);
+        return hyprctl({"eval", rule});
+    };
+    const auto automatic = hyprlandPosition(position);
+    if (m_reference.isEmpty())
+        return apply(automatic);
+
     QVariantMap reference;
-    const auto monitors = this->monitors();
-    for (const auto &entry : monitors) {
+    qsizetype physicalCount = 0;
+    for (const auto &entry : monitors()) {
         const auto monitor = entry.toMap();
         const auto name = monitor["name"].toString();
         if (name.startsWith("sidepanel-"))
             continue;
-        if (name == m_reference) {
-            reference = monitor;
-            break;
-        }
-        if (reference.isEmpty() || monitor["focused"].toBool())
+        ++physicalCount;
+        if (name == m_reference)
             reference = monitor;
     }
-    if (!reference.isEmpty()) {
-        const auto rotation = reference["transform"].toInt() % 2;
-        const auto scale = qMax(0.1, reference["scale"].toDouble());
-        const auto width = qRound(reference[rotation ? "height" : "width"].toDouble() / scale);
-        const auto height = qRound(reference[rotation ? "width" : "height"].toDouble() / scale);
-        const auto x = reference["x"].toInt() + (position == "right" ? width : position == "left" ? -1280 : 0);
-        const auto y = reference["y"].toInt() + (position == "below" ? height : position == "above" ? -960 : 0);
-        offset = QStringLiteral("%1x%2").arg(x).arg(y);
+    // A single reference already anchors Hyprland's automatic layout. An
+    // explicit coordinate would move that monitor when it also uses auto.
+    if (reference.isEmpty() || physicalCount <= 1)
+        return apply(automatic);
+    const auto rotation = reference["transform"].toInt() % 2;
+    const auto scale = qMax(0.1, reference["scale"].toDouble());
+    const auto width = qRound(reference[rotation ? "height" : "width"].toDouble() / scale);
+    const auto height = qRound(reference[rotation ? "width" : "height"].toDouble() / scale);
+    const auto referenceX = reference["x"].toInt();
+    const auto referenceY = reference["y"].toInt();
+    const auto x = referenceX + (position == "right" ? width : position == "left" ? -1280 : 0);
+    const auto y = referenceY + (position == "below" ? height : position == "above" ? -960 : 0);
+    if (!apply(QStringLiteral("%1x%2").arg(x).arg(y)))
+        return false;
+    // An explicitly placed output can reflow automatically configured
+    // monitors. Restore automatic placement if the reference moved.
+    for (const auto &entry : monitors()) {
+        const auto monitor = entry.toMap();
+        if (monitor["name"].toString() == m_reference &&
+            (monitor["x"].toInt() != referenceX || monitor["y"].toInt() != referenceY))
+            return apply(automatic);
     }
-    const auto rule = QStringLiteral("hl.monitor({output='%1',mode='1280x960@60',position='%2',scale=1})")
-                          .arg(m_output, offset);
-    return hyprctl({"eval", rule});
+    return true;
 }
 
 bool Backend::setReference(const QString &reference) {

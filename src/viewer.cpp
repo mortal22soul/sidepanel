@@ -490,7 +490,7 @@ bool Viewer::start(const QString &address, bool touch) {
     server.token = randomToken();
     server.pairing.resetCode();
     if (!server.persistent && server.nativeDaemon)
-        server.pairing.advertise({address});
+        server.pairing.advertise({address}, 1);
     return true;
 }
 
@@ -510,7 +510,7 @@ void Viewer::stop() {
 
 void Viewer::advertise(const QStringList &addresses) {
     if (m_server)
-        m_server->pairing.advertise(addresses);
+        m_server->pairing.advertise(addresses, 2);
 }
 
 void Viewer::setRemoteEnabled(bool enabled) {

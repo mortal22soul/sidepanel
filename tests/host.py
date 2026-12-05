@@ -39,20 +39,42 @@ def until(check, timeout=6):
     raise AssertionError("Sidepanel did not reach the expected state")
 
 
-def outputs():
+def monitors():
     data = subprocess.check_output(["hyprctl", "-j", "monitors"])
-    return {monitor["name"] for monitor in json.loads(data)}
+    return {monitor["name"]: monitor for monitor in json.loads(data)}
+
+
+def outputs():
+    return monitors().keys()
+
+
+def verify_placement(reference, output):
+    assert control("reference", monitor=reference["name"])["ok"]
+    scale = reference["scale"]
+    rotated = reference["transform"] % 2 == 1
+    width = round(reference["height" if rotated else "width"] / scale)
+    height = round(reference["width" if rotated else "height"] / scale)
+    x, y = reference["x"], reference["y"]
+    offsets = {"left": (x - 1280, y), "right": (x + width, y),
+               "above": (x, y - 960), "below": (x, y + height)}
+    for position, expected in offsets.items():
+        assert control("placement", position=position)["ok"]
+        try:
+            until(lambda: tuple(monitors()[output][axis] for axis in ("x", "y")) == expected)
+        except AssertionError as error:
+            actual = tuple(monitors()[output][axis] for axis in ("x", "y"))
+            raise AssertionError(f"{position}: expected {expected}, got {actual}") from error
 
 
 @contextmanager
-def running(config):
-    assert not SOCKET.exists(), "Stop the existing Sidepanel host before starting this test"
+def running(config, *, recovering=False):
+    assert recovering or not SOCKET.exists(), "Stop the existing Sidepanel host before starting this test"
     with subprocess.Popen(["./build/sidepanel", "--host"], env=os.environ | {
         "QT_QPA_PLATFORM": "offscreen", "XDG_CONFIG_HOME": str(config),
     }) as process:
         try:
             until(lambda: control().get("ok"))
-            yield
+            yield process
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -61,6 +83,7 @@ def running(config):
 
 def main():
     base = outputs()
+    reference = next(monitor for monitor in monitors().values() if monitor["focused"])
     credential = secrets.token_hex(32)
     other = secrets.token_hex(32)
     with tempfile.TemporaryDirectory(prefix="sidepanel-host-test-") as config:
@@ -102,6 +125,10 @@ def main():
             offer_id = json.loads(offer)["id"]
             assert status == 200 and len(outputs() - base) == 1
             assert post("/offer")[0] == 409
+            verify_placement(reference, next(iter(outputs() - base)))
+            snapshot = control()
+            assert snapshot["url"] not in snapshot["diagnostics"]
+            assert snapshot["code"] not in snapshot["diagnostics"]
             assert post("/release", other, id=offer_id)[0] == 401
             assert post("/release", id=offer_id)[0] == 204
             held = outputs()
@@ -113,17 +140,26 @@ def main():
             assert control("stop")["ok"]
             assert post("/offer")[0] == 403 and outputs() == base
 
-        with running(config):
+        with running(config) as process:
             assert control()["paired"] and not control()["remote"]
             assert post("/offer")[0] == 403
             assert control("remote", enabled=True)["ok"]
             assert post("/offer")[0] == 425
             until(lambda: control().get("url"))
             assert post("/offer")[0] == 200
+            process.kill()
+            process.wait(timeout=5)
+            assert len(outputs() - base) == 1
+
+        with running(config, recovering=True):
+            assert outputs() == base and control()["paired"]
+            assert post("/offer")[0] == 425
+            until(lambda: control().get("url"))
+            assert post("/offer")[0] == 200
             assert control("revoke")["ok"]
             assert post("/offer")[0] == 401 and outputs() == base
     assert outputs() == base
-    print("Verified idle discovery, approval, busy state, display hold, restart, and revocation.")
+    print("Verified idle discovery, approval, layout, busy state, display hold, crash recovery, and revocation.")
 
 
 if __name__ == "__main__":

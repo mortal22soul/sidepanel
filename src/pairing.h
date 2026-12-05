@@ -15,7 +15,7 @@ public:
     Pairing();
     ~Pairing();
     bool initialize();
-    void advertise(const QStringList &addresses);
+    void advertise(const QStringList &addresses, int version);
     void resetCode();
     QJsonObject pending() const;
     int requestApproval(const QByteArray &credential, QJsonObject &request);

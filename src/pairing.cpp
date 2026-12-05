@@ -53,6 +53,7 @@ struct Pairing::Advertisement {
     QByteArray address;
     QByteArray fingerprint;
     int index = -1;
+    int version = 1;
 
     ~Advertisement() {
         if (!poll)
@@ -78,7 +79,8 @@ struct Pairing::Advertisement {
             return;
         const QByteArray ip = "ip=" + advertisement.address;
         const QByteArray id = "id=" + advertisement.fingerprint;
-        auto *txt = avahi_string_list_new(ip.constData(), id.constData(), "v=2", nullptr);
+        const auto version = "v=" + QByteArray::number(advertisement.version);
+        auto *txt = avahi_string_list_new(ip.constData(), id.constData(), version.constData(), nullptr);
         auto result = avahi_entry_group_add_service_strlst(advertisement.group, advertisement.index, AVAHI_PROTO_INET,
             AvahiPublishFlags{}, advertisement.name.constData(), "_sidepanel._tcp", nullptr, nullptr, Port, txt);
         avahi_string_list_free(txt);
@@ -125,7 +127,7 @@ bool Pairing::initialize() {
     return true;
 }
 
-void Pairing::advertise(const QStringList &addresses) {
+void Pairing::advertise(const QStringList &addresses, int version) {
     for (const auto &current : m_advertisements.keys()) {
         if (!addresses.contains(current))
             m_advertisements.remove(current);
@@ -144,6 +146,7 @@ void Pairing::advertise(const QStringList &addresses) {
             continue;
         auto advertisement = std::make_shared<Advertisement>();
         advertisement->index = index;
+        advertisement->version = version;
         advertisement->address = address.toLatin1();
         advertisement->fingerprint = m_fingerprint;
         advertisement->name = "Sidepanel on " + QSysInfo::machineHostName().toUtf8().left(30) +
