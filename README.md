@@ -55,6 +55,15 @@ Start the display and open Sidepanel on the iPad. The iPad finds the active sess
 
 Native signaling uses TLS on TCP `48081`. Avahi must run on the host for Bonjour discovery. A new pairing replaces the previous iPad credential. To revoke pairing on the host, remove the `viewer` file from the host's Sidepanel `pairing` configuration directory and restart the display. The QR code and TCP `48080` client remain available for Safari.
 
+### Sidepanel Home Screen app over USB
+
+1. Run `./bin/install-web` on the host. It starts a user service for `https://192.168.240.1:48082/` and puts `Sidepanel-Web-CA.mobileconfig` in Downloads. If needed, allow TCP 48082 from the iPad on the USB interface.
+2. Transfer the profile to the iPad and open it. Install it in **Settings → General → VPN & Device Management**, then enable trust for **Sidepanel Local Web CA** under **Settings → General → About → Certificate Trust Settings**. [Apple certificate instructions](https://support.apple.com/102390)
+3. Open `https://192.168.240.1:48082/` in Safari. Use **Share → Add to Home Screen**, with **Open as Web App** enabled if offered. Open the Home Screen icon.
+4. Start a display with **USB Ethernet** from the Sidepanel quick tray. Enter its current setup code once in the web app. Later launches reuse that pairing and wait for the USB display automatically.
+
+The web server stays up between display sessions. It uses the quick tray's display session at the default USB address and keeps a separate pairing from the native iPad app. Pairing a new browser replaces the last browser pairing. To revoke access, remove `browser` from `$XDG_DATA_HOME/sidepanel-web` or `~/.local/share/sidepanel-web`. Rerun `./bin/install-web` to update the app or renew the HTTPS certificate. Keep the CA private key on the host.
+
 | Key | Action |
 | --- | --- |
 | Space | Start or stop the display |

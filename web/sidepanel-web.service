@@ -1,0 +1,12 @@
+[Unit]
+Description=Sidepanel USB Home Screen app
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/sidepanel-web-app/web/server.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

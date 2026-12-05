@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+app="$HOME/.local/share/sidepanel-web-app"
+units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+certificate_dir=${1:-"$HOME/Downloads"}
+install -d "$app/src" "$app/web" "$units" "$certificate_dir"
+install -m644 "$root/src/viewer.css" "$root/src/viewer.js" "$app/src/"
+for file in index.html manifest.webmanifest worker.js icon-192.png icon-512.png server.py; do
+  install -m644 "$root/web/$file" "$app/web/$file"
+done
+ca=$(python3 "$app/web/server.py" --init)
+python3 - "$ca" "$certificate_dir/Sidepanel-Web-CA.mobileconfig" <<'PY'
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import uuid
+
+certificate = subprocess.check_output(["openssl", "x509", "-in", sys.argv[1], "-outform", "DER"])
+def payload(kind, name, identifier):
+    return {"PayloadType": kind, "PayloadDisplayName": name, "PayloadIdentifier": identifier,
+            "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_OID, certificate.hex() + identifier)), "PayloadVersion": 1}
+
+root = payload("Configuration", "Sidepanel Web certificate", "local.sidepanel.web")
+ca = payload("com.apple.security.root", "Sidepanel Local Web CA", "local.sidepanel.web.ca")
+ca["PayloadContent"] = certificate
+root["PayloadContent"] = [ca]
+Path(sys.argv[2]).write_bytes(plistlib.dumps(root))
+PY
+install -m644 "$root/web/sidepanel-web.service" "$units/sidepanel-web.service"
+systemctl --user daemon-reload
+systemctl --user enable sidepanel-web.service
+systemctl --user restart sidepanel-web.service
+printf 'Sidepanel Web is available at https://192.168.240.1:48082/\n'
+printf 'iPad certificate profile: %s/Sidepanel-Web-CA.mobileconfig\n' "$certificate_dir"

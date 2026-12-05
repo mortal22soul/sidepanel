@@ -6,6 +6,7 @@ const status = document.querySelector("#status");
 const connect = document.querySelector("#connect");
 const fullscreen = document.querySelector("#fullscreen");
 const token = location.hash.slice(1);
+const webApp = document.documentElement.hasAttribute("data-sidepanel-web");
 let peer;
 let startupTimer;
 let touchChannel;
@@ -35,7 +36,8 @@ function disconnected(message) {
 async function post(path, body) {
   const response = await fetch(path, {
     method: "POST",
-    headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    headers: webApp ? { "Content-Type": "application/json" }
+      : { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(8000),
   });
@@ -62,7 +64,8 @@ function gatherCandidates(connection) {
   });
 }
 
-connect.addEventListener("click", async () => {
+async function startConnection() {
+  if (peer) return;
   connect.disabled = true;
   status.textContent = "Connecting…";
   let connection;
@@ -89,7 +92,11 @@ connect.addEventListener("click", async () => {
       if (peer !== connection) return;
       video.srcObject = new MediaStream([track]);
       video.play().catch(() => {
-        if (peer === connection) disconnected("Playback was blocked. Tap Connect to try again.");
+        if (peer === connection) {
+          needsTap = true;
+          connect.hidden = false;
+          disconnected("Playback was blocked. Tap Connect to try again.");
+        }
       });
     };
     connection.onconnectionstatechange = () => {
@@ -109,6 +116,12 @@ connect.addEventListener("click", async () => {
   } catch (error) {
     if (!connection || peer === connection) disconnected(error.message || "Could not connect.");
   }
+}
+
+let needsTap = false;
+connect.addEventListener("click", () => {
+  needsTap = false;
+  startConnection();
 });
 
 function sendTouch(kind, point = { x: 0, y: 0 }, steps = 0) {
@@ -237,10 +250,72 @@ video.addEventListener("playing", () => {
 
 window.addEventListener("pagehide", () => disconnected("Connect to your second display."));
 
-if (!/^[a-f0-9]{64}$/.test(token)) {
-  status.textContent = "Scan the QR code shown in Sidepanel on your computer.";
-  connect.hidden = true;
-} else if (!window.RTCPeerConnection) {
+if (!window.RTCPeerConnection) {
   status.textContent = "This browser cannot receive a WebRTC display.";
+  connect.hidden = true;
+} else if (webApp) {
+  const pairing = document.querySelector("#pairing");
+  let pairingMessage = "";
+  let pairingPending = false;
+  let refreshPending = false;
+
+  async function refresh() {
+    if (document.hidden || refreshPending || pairingPending) return;
+    refreshPending = true;
+    try {
+      const response = await fetch("/api/status", { signal: AbortSignal.timeout(3500) });
+      if (!response.ok) throw new Error();
+      const { paired, active } = await response.json();
+      pairing.hidden = paired || !active;
+      connect.hidden = !paired || !active || !needsTap;
+      if (!active || !paired) {
+        disconnected(!active ? "Waiting for display. Start Sidepanel from the USB quick tray."
+          : pairingMessage || "Enter the setup code shown in the Sidepanel quick tray.");
+      } else if (!needsTap && !peer) {
+        void startConnection();
+      }
+    } catch {
+      if (!peer) status.textContent = "Waiting for Sidepanel on USB.";
+    } finally {
+      refreshPending = false;
+    }
+  }
+
+  pairing.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (pairingPending) return;
+    pairingPending = true;
+    const button = pairing.querySelector("button");
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/pair", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: pairing.elements.code.value }), signal: AbortSignal.timeout(6000),
+      });
+      if (response.ok) {
+        pairing.reset();
+        pairing.hidden = true;
+        pairingMessage = "";
+        void startConnection();
+      } else {
+        pairingMessage = response.status === 429 ? "Restart the display for a fresh setup code."
+          : response.status === 503 ? "Waiting for display." : "Check the setup code and try again.";
+      }
+    } catch {
+      pairingMessage = "Could not reach Sidepanel. Try pairing again.";
+    } finally {
+      pairingPending = false;
+      button.disabled = false;
+      if (pairingMessage) status.textContent = pairingMessage;
+    }
+  });
+
+  window.addEventListener("pageshow", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  setInterval(refresh, 2500);
+  void refresh();
+  navigator.serviceWorker?.register("/worker.js").catch(() => {});
+} else if (!/^[a-f0-9]{64}$/.test(token)) {
+  status.textContent = "Scan the QR code shown in Sidepanel on your computer.";
   connect.hidden = true;
 }

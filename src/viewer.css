@@ -44,6 +44,22 @@ button {
 
 button:disabled { opacity: 0.5; }
 
+#pairing:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+#code {
+  padding: 12px;
+  border: 1px solid #81838b;
+  border-radius: 8px;
+  background: #171719;
+  color: inherit;
+  font: 1rem ui-monospace, monospace;
+}
+
 #screen {
   position: fixed;
   inset: 0;
