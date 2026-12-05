@@ -238,22 +238,37 @@ try {
         throw new Error(`${message}. Expected cursor ${expected}, got ${cursor}.`, { cause: error });
       }
     }
-    await touchInput("touchStart", touchPoint(0.25, 0.25));
-    await touchInput("touchEnd");
-    await cursorArrives(0.25, 0.25, "A full-screen tap did not reach the virtual monitor");
+    const positions = pwa ? ["left", "right", "above", "below"] : [null];
+    for (const position of positions) {
+      if (position) {
+        const currentOutput = () => monitors().find(({ name }) => name === added[0].name);
+        const previous = currentOutput();
+        assert.ok((await hostControl("placement", { position })).ok);
+        await until(() => {
+          const { x, y } = currentOutput();
+          return x !== previous.x || y !== previous.y;
+        }, `Virtual monitor did not move ${position}`);
+      }
+      const location = position ? ` with placement set to ${position}` : " on the virtual output";
+      for (const x of [0.05, 0.95]) {
+        await touchInput("touchStart", touchPoint(x, 0.94));
+        await touchInput("touchEnd");
+        await cursorArrives(x, 0.94, `An edge tap missed${location}`);
+      }
 
-    await touchInput("touchStart", touchPoint(0.25, 0.25));
-    await touchInput("touchMove", touchPoint(0.45, 0.40));
-    await touchInput("touchMove", touchPoint(0.60, 0.55));
-    await cursorArrives(0.60, 0.55, "A full-screen drag did not reach the virtual monitor");
-    await touchInput("touchEnd");
+      await touchInput("touchStart", touchPoint(0.25, 0.25));
+      await touchInput("touchMove", touchPoint(0.45, 0.40));
+      await touchInput("touchMove", touchPoint(0.60, 0.55));
+      await cursorArrives(0.60, 0.55, `A full-screen drag missed${location}`);
+      await touchInput("touchEnd");
 
-    await touchInput("touchStart", touchPoint(0.35, 0.7), touchPoint(0.65, 0.7, 1));
-    await touchInput("touchMove", touchPoint(0.35, 0.5), touchPoint(0.65, 0.5, 1));
-    await touchInput("touchMove", touchPoint(0.35, 0.3), touchPoint(0.65, 0.3, 1));
-    await cursorArrives(0.50, 0.30, "A two-finger swipe did not reach the virtual monitor");
-    await touchInput("touchEnd");
-    console.log("Full-screen tap, drag, and two-finger scroll reached the Hyprland output.");
+      await touchInput("touchStart", touchPoint(0.35, 0.7), touchPoint(0.65, 0.7, 1));
+      await touchInput("touchMove", touchPoint(0.35, 0.5), touchPoint(0.65, 0.5, 1));
+      await touchInput("touchMove", touchPoint(0.35, 0.3), touchPoint(0.65, 0.3, 1));
+      await cursorArrives(0.50, 0.30, `A two-finger swipe missed${location}`);
+      await touchInput("touchEnd");
+      console.log(`Full-screen taps, drag, and two-finger scroll reached the expected coordinates${location}.`);
+    }
   }
 
   await evaluate('void document.exitFullscreen()');

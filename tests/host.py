@@ -1,5 +1,6 @@
 """Exercise the persistent service through its real control and network endpoints."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 import os
@@ -151,9 +152,11 @@ def main():
             assert control("hold", seconds=3)["ok"]
             assert post("/offer")[0] == 425
             until(lambda: control().get("url"))
-            status, offer = post("/offer")
-            offer_id = json.loads(offer)["id"]
-            assert status == 200 and len(outputs() - base) == 1
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                offers = list(pool.map(lambda _: post("/offer"), range(4)))
+            assert sorted(status for status, _ in offers) == [200, 409, 409, 409]
+            offer_id = next(json.loads(body)["id"] for status, body in offers if status == 200)
+            assert len(outputs() - base) == 1
             assert post("/offer")[0] == 409
             verify_placement(reference, next(iter(outputs() - base)))
             snapshot = control()
@@ -188,9 +191,11 @@ def main():
             assert post("/offer")[0] == 200
             assert control("revoke")["ok"]
             assert post("/offer")[0] == 401 and outputs() == base
-    assert outputs() == base
+            assert control("start", address=ADDRESS, touch=False)["ok"]
+            assert len(outputs() - base) == 1
+    assert outputs() == base and not SOCKET.exists()
     verify_stale_compositor_socket()
-    print("Verified idle discovery, approval, layout, busy state, display hold, crash recovery, and revocation.")
+    print("Verified idle discovery, approval, layout, concurrent offers, display hold, crash recovery, revocation, and shutdown.")
 
 
 if __name__ == "__main__":
