@@ -59,6 +59,7 @@ struct Pairing::Advertisement {
     AvahiClient *client = nullptr;
     AvahiEntryGroup *group = nullptr;
     QByteArray name;
+    QByteArray displayName;
     QByteArray address;
     QByteArray fingerprint;
     int index = -1;
@@ -89,7 +90,8 @@ struct Pairing::Advertisement {
         const QByteArray ip = "ip=" + advertisement.address;
         const QByteArray id = "id=" + advertisement.fingerprint;
         const auto version = "v=" + QByteArray::number(advertisement.version);
-        auto *txt = avahi_string_list_new(ip.constData(), id.constData(), version.constData(), nullptr);
+        const auto displayName = "name=" + advertisement.displayName;
+        auto *txt = avahi_string_list_new(ip.constData(), id.constData(), version.constData(), displayName.constData(), nullptr);
         auto result = avahi_entry_group_add_service_strlst(advertisement.group, advertisement.index, AVAHI_PROTO_INET,
             AvahiPublishFlags{}, advertisement.name.constData(), "_sidepanel._tcp", nullptr, nullptr, Port, txt);
         avahi_string_list_free(txt);
@@ -158,8 +160,11 @@ void Pairing::advertise(const QStringList &addresses, int version) {
         advertisement->version = version;
         advertisement->address = address.toLatin1();
         advertisement->fingerprint = m_fingerprint;
-        advertisement->name = "Sidepanel on " + QSysInfo::machineHostName().toUtf8().left(30) +
-                              " (" + m_fingerprint.right(4) + ')';
+        advertisement->displayName = "Sidepanel on " + QSysInfo::machineHostName().toUtf8().left(20) +
+                                     " (" + m_fingerprint.right(4) + ')';
+        // Bonjour browsers can merge identical service instance names across links.
+        // Publish distinct instances and let viewers group them by the full host ID.
+        advertisement->name = advertisement->displayName + " " + advertisement->address;
         advertisement->poll = avahi_threaded_poll_new();
         if (!advertisement->poll)
             continue;

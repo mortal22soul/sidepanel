@@ -336,16 +336,22 @@ struct Viewer::Server {
                 return respond(http, MHD_HTTP_CONFLICT, "The viewer is no longer connected.");
             const auto address = mediaAddress();
             QString transport;
+            QJsonArray lanAddresses;
             for (const auto &interface : QNetworkInterface::allInterfaces()) {
+                const auto type = interface.type();
+                const auto device = QFileInfo("/sys/class/net/" + interface.name() + "/device").canonicalFilePath();
+                const bool usb = type == QNetworkInterface::Ethernet && device.contains("/usb");
+                const bool lan = (type == QNetworkInterface::Wifi || (type == QNetworkInterface::Ethernet && !usb)) &&
+                    interface.flags().testFlag(QNetworkInterface::IsUp) && interface.flags().testFlag(QNetworkInterface::IsRunning);
                 for (const auto &entry : interface.addressEntries()) {
-                    if (entry.ip().toString() != address)
-                        continue;
-                    const auto device = QFileInfo("/sys/class/net/" + interface.name() + "/device").canonicalFilePath();
-                    transport = interface.type() == QNetworkInterface::Ethernet && device.contains("/usb")
-                        ? QStringLiteral("USB Ethernet") : interface.humanReadableName();
+                    const auto ip = entry.ip();
+                    if (ip.toString() == address)
+                        transport = usb ? QStringLiteral("USB Ethernet") : interface.humanReadableName();
+                    if (lan && ip.protocol() == QAbstractSocket::IPv4Protocol && lanAddresses.size() < 4)
+                        lanAddresses.append(ip.toString());
                 }
             }
-            const QJsonObject info{{"address", address}, {"transport", transport}};
+            const QJsonObject info{{"address", address}, {"transport", transport}, {"lanAddresses", lanAddresses}};
             return respond(http, MHD_HTTP_OK, QJsonDocument(info).toJson(QJsonDocument::Compact), "application/json");
         }
         return respond(http, MHD_HTTP_NOT_FOUND, "Page not found.");
