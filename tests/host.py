@@ -49,20 +49,33 @@ def outputs():
 
 
 def verify_placement(reference, output):
-    assert control("reference", monitor=reference["name"])["ok"]
-    scale = reference["scale"]
-    rotated = reference["transform"] % 2 == 1
-    width = round(reference["height" if rotated else "width"] / scale)
-    height = round(reference["width" if rotated else "height"] / scale)
-    x, y = reference["x"], reference["y"]
-    offsets = {"left": (x - 1280, y), "right": (x + width, y),
-               "above": (x, y - 960), "below": (x, y + height)}
-    for position, expected in offsets.items():
+    name = reference["name"]
+    assert control("reference", monitor=name)["ok"]
+
+    def positions(position):
+        frame = monitors()
+        relative = frame[name]
+        rotated = relative["transform"] % 2 == 1
+        scale = relative["scale"]
+        width = round(relative["height" if rotated else "width"] / scale)
+        height = round(relative["width" if rotated else "height"] / scale)
+        x, y = relative["x"], relative["y"]
+        expected = {"left": (x - 1280, y), "right": (x + width, y),
+                    "above": (x, y - 960), "below": (x, y + height)}[position]
+        actual = (frame[output]["x"], frame[output]["y"])
+        return actual, expected
+
+    for position in ("left", "right", "above", "below"):
         assert control("placement", position=position)["ok"]
+
+        def aligned():
+            actual, expected = positions(position)
+            return actual == expected
+
         try:
-            until(lambda: tuple(monitors()[output][axis] for axis in ("x", "y")) == expected)
+            until(aligned)
         except AssertionError as error:
-            actual = tuple(monitors()[output][axis] for axis in ("x", "y"))
+            actual, expected = positions(position)
             raise AssertionError(f"{position}: expected {expected}, got {actual}") from error
 
 
