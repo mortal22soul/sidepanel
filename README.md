@@ -15,7 +15,9 @@ The desktop window or quick tray can still start a display manually. Select the 
 
 The host supports one viewer at a time. **Stop display** removes the output and pauses viewer-initiated starts. Re-enable **Allow paired iPad to start the display** to resume them. A display started by a viewer remains attached for the configurable reconnect hold after the peer is released. Manual displays stay available until stopped.
 
-Use a reachable local network. The iPad needs TCP 48081 for native TLS signaling, TCP 48080 for address probing and legacy browser sessions, and UDP 48080 for video. Scope firewall rules to the trusted interfaces and devices. Bonjour discovery uses Avahi and multicast DNS. Use the host's local IP or resolvable hostname in the iPad app if discovery is unavailable.
+The desktop service listens on all host IPv4 interfaces for TCP 48080 (address probing and legacy browser sessions) and TCP 48081 (native TLS signaling). WebRTC uses UDP 48080 on the interface selected for the display. Scope firewall rules to the trusted interfaces and devices. Bonjour discovery uses Avahi and multicast DNS. Use the host's local IP or resolvable hostname in the iPad app if discovery is unavailable.
+
+If the host appears but **Pair** times out, check TCP 48081 first. A working Safari session only exercises TCP and UDP 48080. On an Omarchy host with UFW logging enabled, `journalctl -k --grep 'UFW BLOCK.*DPT=4808[01]'` shows blocked Sidepanel traffic. If direct IP access also fails and neither port shows traffic reaching the host, check for guest Wi-Fi or client isolation. Devices can have internet access on the same Wi-Fi while the access point blocks traffic between them.
 
 ### Wired connections
 
@@ -40,7 +42,7 @@ nmcli connection add save no type ethernet ifname USB_INTERFACE \
 nmcli connection up id sidepanel-usb
 ```
 
-Verify the iPad has a lease, then disable Wi-Fi on the iPad and connect. To undo the temporary setup, run `nmcli connection delete id sidepanel-usb` and stop the foreground daemon. Export `USBMUXD_SOCKET_ADDRESS="UNIX:$mux_run/usbmuxd.sock"` if using libimobiledevice tools with that private daemon.
+Verify the iPad has a lease, then disable Wi-Fi on the iPad and connect. If discovery works over Wi-Fi but USB probing times out, check that the USB firewall rules allow the iPad's current DHCP address. Linux can reach the iPad over USB while the firewall still blocks connections initiated by the iPad. To undo the temporary setup, run `nmcli connection delete id sidepanel-usb` and stop the foreground daemon. Export `USBMUXD_SOCKET_ADDRESS="UNIX:$mux_run/usbmuxd.sock"` if using libimobiledevice tools with that private daemon.
 
 A powered Apple Lightning to USB 3 Camera Adapter plus a supported USB Ethernet adapter can also connect the iPad to a wired network. [Apple’s compatible adapters](https://support.apple.com/en-us/111811)
 
