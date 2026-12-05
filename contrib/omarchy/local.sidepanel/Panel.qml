@@ -142,7 +142,7 @@ Ui.Panel {
 
                 PanelText {
                     Layout.fillWidth: true
-                    visible: root.active && root.setupCode !== ""
+                    visible: root.setupCode !== ""
                     text: strings.t("setupCode").arg(root.setupCode)
                 }
 

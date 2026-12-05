@@ -4,7 +4,7 @@
   "starting": "Starting the display…",
   "active": "Scan the QR code or paste the link on your iPad.",
   "appActive": "Open Sidepanel on your iPad.",
-  "setupCode": "iPad app setup code\n%1",
+  "setupCode": "Browser and legacy app setup code\n%1",
   "external": "A display is already running outside this panel.",
   "failed": "The display stopped. Check the network and try again.",
   "unavailable": "Sidepanel could not be reached.",
