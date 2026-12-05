@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRandomGenerator>
+#include <algorithm>
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -101,6 +102,17 @@ struct Upload {
     QByteArray body;
     bool tooLarge = false;
 };
+
+bool isDirectUsbAddress(const QHostAddress &address) {
+    for (const auto &interface : QNetworkInterface::allInterfaces()) {
+        const QFileInfo driver("/sys/class/net/" + interface.name() + "/device/driver");
+        if (QFileInfo(driver.symLinkTarget()).fileName() != "cdc_ncm")
+            continue;
+        if (std::ranges::any_of(interface.addressEntries(), [&](const auto &entry) { return entry.ip() == address; }))
+            return true;
+    }
+    return false;
+}
 }
 
 struct Viewer::Server {
@@ -133,6 +145,14 @@ struct Viewer::Server {
         socklen_t size = sizeof(local);
         return getsockname(fd, reinterpret_cast<sockaddr *>(&local), &size) == 0 && local.sin_family == AF_INET
             ? QHostAddress(ntohl(local.sin_addr.s_addr)).toString() : QString();
+    }
+
+    static QString clientAddress(MHD_Connection *http) {
+        const auto *info = MHD_get_connection_info(http, MHD_CONNECTION_INFO_CLIENT_ADDRESS);
+        if (!info || !info->client_addr || info->client_addr->sa_family != AF_INET)
+            return {};
+        const auto *client = reinterpret_cast<const sockaddr_in *>(info->client_addr);
+        return QHostAddress(ntohl(client->sin_addr.s_addr)).toString();
     }
 
     QJsonObject advertisement() const {
@@ -304,8 +324,10 @@ struct Viewer::Server {
         }
         if (local != address)
             return respond(http, MHD_HTTP_CONFLICT, "Reconnect on the current display interface.");
-        if (path == "/answer")
-            return answer(http, upload.body, credential);
+        if (path == "/answer") {
+            const auto directPeer = isDirectUsbAddress(QHostAddress(local)) ? clientAddress(http) : QString();
+            return answer(http, upload.body, credential, directPeer);
+        }
         if (path == "/release")
             return release(http, upload.body, credential);
         if (path == "/route") {
@@ -418,7 +440,8 @@ struct Viewer::Server {
     }
 
 
-    MHD_Result answer(MHD_Connection *http, const QByteArray &body, const QByteArray &credential = {}) {
+    MHD_Result answer(MHD_Connection *http, const QByteArray &body, const QByteArray &credential = {},
+                      const QString &directPeer = {}) {
         const auto data = QJsonDocument::fromJson(body).object();
         const auto id = data.value("id").toString().toLatin1();
         const auto sdp = data.value("sdp").toString().toStdString();
@@ -426,7 +449,21 @@ struct Viewer::Server {
             return respond(http, MHD_HTTP_CONFLICT, "This pairing expired. Try connecting again.");
         if (sdp.empty())
             return respond(http, MHD_HTTP_BAD_REQUEST, "The WebRTC answer is missing.");
-        activePeer->connection->setRemoteDescription(rtc::Description(sdp, rtc::Description::Type::Answer));
+        auto description = rtc::Description(sdp, rtc::Description::Type::Answer);
+        if (!directPeer.isEmpty()) {
+            // Binding the host socket constrains the source IP. A Wi-Fi candidate
+            // can still send packets through the host's Wi-Fi route after NAT.
+            const auto wiredAddress = directPeer.toStdString();
+            for (auto candidate : description.extractCandidates()) {
+                if (candidate.resolve() && candidate.address() == wiredAddress)
+                    description.addCandidate(std::move(candidate));
+            }
+            if (description.candidates().empty()) {
+                closePeer();
+                return respond(http, MHD_HTTP_UNPROCESSABLE_CONTENT, "The iPad did not offer a USB media address.");
+            }
+        }
+        activePeer->connection->setRemoteDescription(std::move(description));
         return respond(http, MHD_HTTP_NO_CONTENT, "");
     }
 };
