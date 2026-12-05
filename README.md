@@ -23,6 +23,25 @@ For a Wi-Fi-only Lightning iPad, a data cable can carry a private USB Ethernet l
 
 Use `192.168.240.1/24` on the host for automatic USB probing and the default Home Screen origin. Check that the iPad appears on USB, Linux exposes a separate Ethernet interface with an IPv4 address, and the iPad obtains a DHCP lease. A detected iPad with no USB interface points to cable trust, device mode or the CDC NCM driver. A link with IPv4 on the host and no iPad lease points to DHCP or interface selection. Turn off iPad Wi-Fi and use **Copy diagnostics** on the host after connecting to confirm the media route is USB Ethernet.
 
+On Omarchy, check which `usbmuxd` build you have. The tested repository package `1.1.1-4` does not recognize `USBMUXD_DEFAULT_DEVICE_MODE`. An upstream build with mode support can run for the current session using a private socket. Start it as your own user if your session already has access to the iPad USB device. Use a trusted, unlocked iPad and unplug and reconnect the cable if it has not re-enumerated.
+
+```sh
+mux_run=$(mktemp -d "$XDG_RUNTIME_DIR/sidepanel-usb.XXXXXX")
+USBMUXD_DEFAULT_DEVICE_MODE=3 usbmuxd \
+  -C "$mux_run" -S "$mux_run/usbmuxd.sock" -P NONE
+```
+
+In a second terminal, find the `cdc_ncm` interface whose `device/bInterfaceNumber` is `02` under `/sys/class/net`. If you want a temporary DHCP-enabled setup using NetworkManager, substitute that interface for `USB_INTERFACE` below. Shared mode also shares the host's internet connection with the connected iPad. Use a dedicated local DHCP server without a router option if you want a display-only link.
+
+```sh
+nmcli connection add save no type ethernet ifname USB_INTERFACE \
+  con-name sidepanel-usb connection.autoconnect no \
+  ipv4.method shared ipv4.addresses 192.168.240.1/24 ipv6.method disabled
+nmcli connection up id sidepanel-usb
+```
+
+Verify the iPad has a lease, then disable Wi-Fi on the iPad and connect. To undo the temporary setup, run `nmcli connection delete id sidepanel-usb` and stop the foreground daemon. Export `USBMUXD_SOCKET_ADDRESS="UNIX:$mux_run/usbmuxd.sock"` if using libimobiledevice tools with that private daemon.
+
 A powered Apple Lightning to USB 3 Camera Adapter plus a supported USB Ethernet adapter can also connect the iPad to a wired network. [Apple’s compatible adapters](https://support.apple.com/en-us/111811)
 
 ## Build and install

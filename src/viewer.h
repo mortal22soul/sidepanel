@@ -24,7 +24,7 @@ public:
     bool authorizes(const QByteArray &credential) const;
     QJsonObject pending() const;
     bool decide(const QByteArray &id, bool approve);
-    bool paired() const;
+    QString pairedDevice() const;
     bool revoke();
     void expirePeer();
     bool hasPeer() const;

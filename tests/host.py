@@ -105,7 +105,7 @@ def main():
             assert post("/enrollment")[0] == 429
             time.sleep(5)
 
-            status, body = post("/enrollment")
+            status, body = post("/enrollment", device="Test iPad")
             approval = json.loads(body)
             assert status == 202 and control()["pending"] == approval
             assert approval["code"].replace("-", "").lower() == fingerprint[:16]
@@ -115,7 +115,7 @@ def main():
             assert control("approve", id=approval["id"])["ok"]
             assert post("/enrollment/claim", other, id=approval["id"])[0] == 404
             assert post("/enrollment/claim", id=approval["id"])[0] == 204
-            assert control()["paired"] and outputs() == base
+            assert control()["pairedDevice"] == "Test iPad" and outputs() == base
             assert post("/enrollment/claim", id=approval["id"])[0] == 404
 
             assert control("hold", seconds=3)["ok"]
@@ -141,7 +141,7 @@ def main():
             assert post("/offer")[0] == 403 and outputs() == base
 
         with running(config) as process:
-            assert control()["paired"] and not control()["remote"]
+            assert control()["pairedDevice"] == "Test iPad" and not control()["remote"]
             assert post("/offer")[0] == 403
             assert control("remote", enabled=True)["ok"]
             assert post("/offer")[0] == 425

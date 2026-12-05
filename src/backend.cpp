@@ -21,16 +21,42 @@
 #include <utility>
 
 namespace {
-bool appleTabletAttached() {
+QString ipadUsbStatus() {
     const QDir usb("/sys/bus/usb/devices");
-    for (const auto &device : usb.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    const auto entries = usb.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    bool attached = false;
+    bool primaryInterface = false;
+    bool primaryHasAddress = false;
+    for (const auto &device : entries) {
         QFile vendor(usb.filePath(device + "/idVendor"));
         QFile product(usb.filePath(device + "/product"));
-        if (vendor.open(QIODevice::ReadOnly) && vendor.read(8).trimmed() == "05ac" &&
-            product.open(QIODevice::ReadOnly) && product.read(80).contains("iPad"))
-            return true;
+        if (!vendor.open(QIODevice::ReadOnly) || vendor.read(8).trimmed() != "05ac" ||
+            !product.open(QIODevice::ReadOnly) || !product.read(80).contains("iPad"))
+            continue;
+        attached = true;
+        for (const auto &entry : entries) {
+            if (!entry.startsWith(device + ':'))
+                continue;
+            const auto path = usb.filePath(entry);
+            const QFileInfo driver(path + "/driver");
+            QFile index(path + "/bInterfaceNumber");
+            if (QFileInfo(driver.symLinkTarget()).fileName() != "cdc_ncm" ||
+                !index.open(QIODevice::ReadOnly) || index.read(8).trimmed() != "02")
+                continue;
+            for (const auto &net : QDir(path + "/net").entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                primaryInterface = true;
+                for (const auto &address : QNetworkInterface::interfaceFromName(net).addressEntries()) {
+                    if (address.ip().protocol() == QAbstractSocket::IPv4Protocol)
+                        primaryHasAddress = true;
+                }
+            }
+        }
     }
-    return false;
+    if (attached && !primaryInterface)
+        return QObject::tr("iPad detected on USB. Check device trust, usbmuxd mode 3, and the Linux CDC NCM driver.");
+    if (primaryInterface && !primaryHasAddress)
+        return QObject::tr("The iPad USB network interface has no IPv4 address. Configure the host address and DHCP.");
+    return {};
 }
 
 QString hyprlandPosition(const QString &position) {
@@ -192,10 +218,8 @@ QJsonObject Backend::snapshot() const {
     const auto address = m_viewer.address();
     const auto route = m_viewer.route();
     QString transport;
-    bool usbAvailable = false;
     for (const auto &entry : m_networks) {
         const auto choice = entry.toMap();
-        usbAvailable |= choice["usb"].toBool();
         if (!route.isEmpty() && route == choice["address"].toString())
             transport = choice["usb"].toBool() ? "USB Ethernet" : choice["name"].toString();
     }
@@ -205,13 +229,12 @@ QJsonObject Backend::snapshot() const {
     const auto diagnostics = tr("Host: %1\nInterface: %2\nMedia route: %3\nOutput: %4\nEncoder: %5\nEncoded FPS: %6")
         .arg(state, address, transport, m_output.isEmpty() ? tr("none") : QStringLiteral("1280×960 @ 60 Hz"),
              m_connected ? QStringLiteral("H.264 (x264)") : tr("idle"), QString::number(m_fps));
-    const auto usbStatus = !usbAvailable && appleTabletAttached()
-        ? tr("iPad detected on USB. Check cable trust, CDC NCM support, and USB IPv4/DHCP setup.")
-        : QString();
+    const auto usbStatus = ipadUsbStatus();
+    const auto pairedDevice = m_viewer.pairedDevice();
     return {{"url", url()}, {"usbStatus", usbStatus}, {"code", pairingCode()}, {"state", state}, {"status", status()},
             {"connected", connected()}, {"position", displayPosition()}, {"reference", m_reference},
             {"networks", QJsonArray::fromVariantList(m_networks)},
-            {"paired", m_viewer.paired()}, {"pending", m_viewer.pending()}, {"remote", m_remoteEnabled},
+            {"paired", !pairedDevice.isEmpty()}, {"pairedDevice", pairedDevice}, {"pending", m_viewer.pending()}, {"remote", m_remoteEnabled},
             {"hold", m_holdSeconds}, {"monitors", QJsonArray::fromStringList(m_monitorNames)}, {"touch", m_allowTouch}, {"diagnostics", diagnostics}};
 }
 

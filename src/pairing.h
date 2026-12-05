@@ -18,10 +18,10 @@ public:
     void advertise(const QStringList &addresses, int version);
     void resetCode();
     QJsonObject pending() const;
-    int requestApproval(const QByteArray &credential, QJsonObject &request);
+    int requestApproval(const QByteArray &credential, const QString &device, QJsonObject &request);
     int claimApproval(const QByteArray &id, const QByteArray &credential);
     bool decide(const QByteArray &id, bool approve);
-    bool paired() const;
+    QString pairedDevice() const;
     bool revoke();
     QString code() const;
     QByteArray fingerprint() const { return m_fingerprint; }
@@ -39,6 +39,7 @@ private:
     mutable std::mutex m_mutex;
     QByteArray m_requestId;
     QByteArray m_requestCredential;
+    QString m_requestDevice;
     QElapsedTimer m_requestAge;
     QElapsedTimer m_requestThrottle;
     int m_decision = 0;

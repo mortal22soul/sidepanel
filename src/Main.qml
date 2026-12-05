@@ -95,7 +95,13 @@ ApplicationWindow {
             Layout.fillWidth: true
             spacing: 5
             Label { text: qsTr("Network interface"); font.weight: Font.Medium }
-            RowLayout {
+            Label {
+            visible: !!state.pairedDevice
+            textFormat: Text.PlainText
+            text: qsTr("Trusted device: %1").arg(state.pairedDevice || "")
+        }
+
+        RowLayout {
                 Layout.fillWidth: true
                 ComboBox {
                     id: networks

@@ -257,7 +257,8 @@ struct Viewer::Server {
         const auto credential = authorization.startsWith("Bearer ") ? authorization.sliced(7).toByteArray() : QByteArray{};
         if (persistent && path == "/enrollment") {
             QJsonObject request;
-            const auto status = pairing.requestApproval(credential, request);
+            const auto status = pairing.requestApproval(credential, QJsonDocument::fromJson(upload.body).object()
+                                                                     .value("device").toString(), request);
             return respond(http, status, QJsonDocument(request).toJson(QJsonDocument::Compact), "application/json");
         }
         if (persistent && path == "/enrollment/claim") {
@@ -540,8 +541,8 @@ bool Viewer::decide(const QByteArray &id, bool approve) {
     return m_server && m_server->pairing.decide(id, approve);
 }
 
-bool Viewer::paired() const {
-    return m_server && m_server->pairing.paired();
+QString Viewer::pairedDevice() const {
+    return m_server ? m_server->pairing.pairedDevice() : QString();
 }
 
 bool Viewer::revoke() {

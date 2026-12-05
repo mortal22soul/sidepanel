@@ -40,6 +40,15 @@ bool validCredential(const QByteArray &value) {
     return true;
 }
 
+QString deviceLabel(QString value) {
+    value = value.left(48);
+    for (auto &character : value) {
+        if (!character.isPrint() || character.isSpace())
+            character = QLatin1Char(' ');
+    }
+    return value.simplified();
+}
+
 QByteArray digest(const QByteArray &value) {
     return QCryptographicHash::hash(value, QCryptographicHash::Sha256);
 }
@@ -208,7 +217,8 @@ QJsonObject Pairing::requestInfo() const {
     const auto code = QStringLiteral("%1-%2-%3-%4").arg(prefix.mid(0, 4), prefix.mid(4, 4),
                                                         prefix.mid(8, 4), prefix.mid(12, 4));
     return {{"id", QString::fromLatin1(m_requestId)}, {"code", code},
-            {"reference", QString::fromLatin1(m_requestId.right(6)).toUpper()}};
+            {"reference", QString::fromLatin1(m_requestId.right(6)).toUpper()},
+            {"device", m_requestDevice}};
 }
 
 QJsonObject Pairing::pending() const {
@@ -216,7 +226,7 @@ QJsonObject Pairing::pending() const {
     return requestValid() && m_decision == 0 ? requestInfo() : QJsonObject{};
 }
 
-int Pairing::requestApproval(const QByteArray &credential, QJsonObject &request) {
+int Pairing::requestApproval(const QByteArray &credential, const QString &device, QJsonObject &request) {
     std::lock_guard lock(m_mutex);
     if (!validCredential(credential))
         return 400;
@@ -234,6 +244,7 @@ int Pairing::requestApproval(const QByteArray &credential, QJsonObject &request)
         byte = static_cast<char>(QRandomGenerator::system()->generate());
     m_requestId = id.toHex();
     m_requestCredential = hashed;
+    m_requestDevice = deviceLabel(device);
     m_requestAge.start();
     m_requestThrottle.start();
     m_decision = 0;
@@ -250,6 +261,9 @@ int Pairing::claimApproval(const QByteArray &id, const QByteArray &credential) {
         return m_decision == 0 ? 202 : 403;
     if (!writePrivateFile(m_directory + "/viewer", m_requestCredential))
         return 503;
+    // Keep the legacy credential file unchanged. The label is valid only for its digest.
+    if (!m_requestDevice.isEmpty())
+        writePrivateFile(m_directory + "/viewer-name", m_requestCredential + m_requestDevice.toUtf8());
     m_requestAge.invalidate();
     m_requestCredential.clear();
     return 204;
@@ -263,15 +277,21 @@ bool Pairing::decide(const QByteArray &id, bool approve) {
     return true;
 }
 
-bool Pairing::paired() const {
+QString Pairing::pairedDevice() const {
     std::lock_guard lock(m_mutex);
-    return readLocalFile(m_directory + "/viewer", 33).size() == 32;
+    const auto digest = readLocalFile(m_directory + "/viewer", 33);
+    if (digest.size() != 32)
+        return {};
+    const auto record = readLocalFile(m_directory + "/viewer-name", 224);
+    return record.startsWith(digest) && record.size() > 32
+        ? deviceLabel(QString::fromUtf8(record.sliced(32))) : QStringLiteral("iPad");
 }
 
 bool Pairing::revoke() {
     std::lock_guard lock(m_mutex);
     m_requestAge.invalidate();
     m_requestCredential.clear();
+    QFile::remove(m_directory + "/viewer-name");
     const auto path = m_directory + "/viewer";
     return !QFile::exists(path) || QFile::remove(path);
 }
