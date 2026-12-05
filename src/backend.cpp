@@ -7,6 +7,7 @@
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QLocalSocket>
 #include <QRegularExpression>
 #include <QDir>
 #include <QNetworkInterface>
@@ -133,8 +134,20 @@ bool Backend::serve() {
             return;
         }
         refreshNetworks();
+        const auto available = monitors();
+        if (available.isEmpty()) {
+            // A compositor killed abruptly can leave its socket pathname behind.
+            QLocalSocket compositor;
+            compositor.connectToServer(socket);
+            if (!compositor.waitForConnected(100) &&
+                (compositor.error() == QLocalSocket::ConnectionRefusedError ||
+                 compositor.error() == QLocalSocket::ServerNotFoundError)) {
+                QCoreApplication::quit();
+                return;
+            }
+        }
         QStringList names;
-        for (const auto &entry : monitors()) {
+        for (const auto &entry : available) {
             const auto name = entry.toMap().value("name").toString();
             if (!name.startsWith("sidepanel-"))
                 names.append(name);

@@ -81,6 +81,23 @@ def running(config, *, recovering=False):
                 assert process.wait(timeout=10) == 0
 
 
+def verify_stale_compositor_socket():
+    with tempfile.TemporaryDirectory(prefix="sidepanel-ipc-") as runtime:
+        signature = "dead-compositor"
+        directory = Path(runtime, "hypr", signature)
+        directory.mkdir(parents=True)
+        # An abruptly killed compositor leaves a pathname with no listener.
+        with socket.socket(socket.AF_UNIX) as stale:
+            stale.bind(str(directory / ".socket.sock"))
+        subprocess.run(["./build/sidepanel", "--host"], env=os.environ | {
+            "QT_QPA_PLATFORM": "offscreen",
+            "XDG_RUNTIME_DIR": runtime,
+            "XDG_CONFIG_HOME": str(Path(runtime, "config")),
+            "HYPRLAND_INSTANCE_SIGNATURE": signature,
+        }, check=True, timeout=8)
+        assert not Path(runtime, "sidepanel-host.sock").exists()
+
+
 def main():
     base = outputs()
     reference = next(monitor for monitor in monitors().values() if monitor["focused"])
@@ -159,6 +176,7 @@ def main():
             assert control("revoke")["ok"]
             assert post("/offer")[0] == 401 and outputs() == base
     assert outputs() == base
+    verify_stale_compositor_socket()
     print("Verified idle discovery, approval, layout, busy state, display hold, crash recovery, and revocation.")
 
 
