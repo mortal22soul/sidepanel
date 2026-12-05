@@ -16,6 +16,7 @@
 #include <avahi-client/publish.h>
 #include <avahi-common/error.h>
 #include <avahi-common/thread-watch.h>
+#include <atomic>
 #include <openssl/crypto.h>
 
 namespace {
@@ -58,6 +59,7 @@ struct Pairing::Advertisement {
     AvahiThreadedPoll *poll = nullptr;
     AvahiClient *client = nullptr;
     AvahiEntryGroup *group = nullptr;
+    std::atomic_bool failed = false;
     QByteArray name;
     QByteArray displayName;
     QByteArray address;
@@ -76,6 +78,10 @@ struct Pairing::Advertisement {
 
     static void publish(AvahiClient *client, AvahiClientState state, void *context) {
         auto &advertisement = *static_cast<Advertisement *>(context);
+        if (state == AVAHI_CLIENT_FAILURE) {
+            advertisement.failed = true;
+            return;
+        }
         if (state == AVAHI_CLIENT_S_REGISTERING || state == AVAHI_CLIENT_S_COLLISION) {
             if (advertisement.group)
                 avahi_entry_group_reset(advertisement.group);
@@ -139,9 +145,12 @@ bool Pairing::initialize() {
 }
 
 void Pairing::advertise(const QStringList &addresses, int version) {
-    for (const auto &current : m_advertisements.keys()) {
-        if (!addresses.contains(current))
-            m_advertisements.remove(current);
+    // A disconnected Avahi client must be recreated outside its polling thread.
+    for (auto current = m_advertisements.begin(); current != m_advertisements.end();) {
+        if (!addresses.contains(current.key()) || current.value()->failed.load())
+            current = m_advertisements.erase(current);
+        else
+            ++current;
     }
     for (const auto &address : addresses) {
         if (m_advertisements.contains(address))
