@@ -137,9 +137,18 @@ bool Pairing::initialize() {
         pem = generate.readAllStandardOutput();
     }
     const auto certificates = QSslCertificate::fromData(pem);
-    if (certificates.size() != 1 || (!exists && !writePrivateFile(identity, pem)))
+    if (certificates.size() != 1)
         return false;
     m_fingerprint = certificates.first().digest(QCryptographicHash::Sha256).toHex();
+    const auto fingerprintFile = m_directory + "/identity-fingerprint";
+    const auto previousFingerprint = readLocalFile(fingerprintFile, 65);
+    // Upgrades keep the existing approval when the identity still exists and has never been recorded.
+    const bool identityChanged = !exists || (QFile::exists(fingerprintFile) && previousFingerprint != m_fingerprint);
+    if (identityChanged && !revoke())
+        return false;
+    if ((!exists && !writePrivateFile(identity, pem)) ||
+        (previousFingerprint != m_fingerprint && !writePrivateFile(fingerprintFile, m_fingerprint)))
+        return false;
     resetCode();
     return true;
 }

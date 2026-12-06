@@ -1,4 +1,4 @@
-"""Verify QR-free enrollment and reconnect across a real host restart."""
+"""Verify legacy native enrollment, reconnect, and host identity changes."""
 
 from contextlib import contextmanager
 import hashlib
@@ -83,10 +83,30 @@ def main(address):
             status, offer = request(address, "/offer", payload={}, credential=credential, fingerprint=fingerprint)
             assert status == 200 and "H264/90000" in json.loads(offer)["sdp"]
 
+        identity = next(config.rglob("identity.pem"))
+        original_identity = identity.read_bytes()
+        identity.with_name("identity-fingerprint").unlink(missing_ok=True)  # An upgrade from an older host.
         with running_host(address, config):
             assert json.loads(request(address, "/discover")[1])["id"] == fingerprint
             assert request(address, "/offer", payload={}, credential=credential, fingerprint=fingerprint)[0] == 200
-    print("Verified native enrollment, legacy signaling, and paired reconnect after host restart.")
+
+        identity.unlink()
+        with running_host(address, config) as (_, code):
+            replacement = json.loads(request(address, "/discover")[1])["id"]
+            assert replacement != fingerprint
+            status, _ = request(address, "/offer", payload={}, credential=credential, fingerprint=replacement)
+            assert status == 401, f"The previous pairing still works after identity reset (HTTP {status})"
+            payload = {"pin": code.rsplit("-", 1)[1], "credential": credential}
+            assert request(address, "/pair", payload=payload, fingerprint=replacement)[0] == 204
+            assert request(address, "/offer", payload={}, credential=credential, fingerprint=replacement)[0] == 200
+
+        identity.write_bytes(original_identity)
+        with running_host(address, config):
+            assert json.loads(request(address, "/discover")[1])["id"] == fingerprint
+            status, _ = request(address, "/offer", payload={}, credential=credential, fingerprint=fingerprint)
+            assert status == 401, f"The previous pairing still works after certificate replacement (HTTP {status})"
+
+    print("Verified native enrollment, legacy signaling, reconnect across an upgrade, and reapproval after identity changes.")
 
 
 if __name__ == "__main__":

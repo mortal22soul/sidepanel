@@ -74,7 +74,7 @@ Open Sidepanel from the app menu once per Hyprland session to reveal its cast ic
 
 The launcher starts `sidepanel-host.service` through the systemd user manager and passes the current compositor environment. The service restarts after failure and exits after the Hyprland session ends. To start it at login, copy `/usr/share/sidepanel/sidepanel-autostart.desktop` to your XDG autostart directory or run `sidepanel --ensure-host` from your existing Hyprland session startup. The quick tray icon still appears after opening the window.
 
-Use **Revoke iPad** in the desktop window to remove the native iPad credential. Host identity and trust persist across restarts and upgrades. If the host identity is reset, approve a new pairing. Keychain data can survive reinstalling the iPad app. Use **Forget paired computer** on the iPad for a fresh enrollment.
+Use **Revoke iPad** in the desktop window to remove the native iPad credential. Host identity and trust persist across restarts and upgrades. Resetting or replacing the host certificate clears its previous native approval. Pair the iPad again to verify the new identity. Keychain data can survive reinstalling the iPad app. Use **Forget paired computer** on the iPad for a fresh enrollment.
 
 `sidepanel --listen <local-ipv4>` remains a standalone session for terminal users. It requires the host ports to be free. Use `systemctl --user stop sidepanel-host.service` before opening a standalone session if the background host is running.
 
@@ -99,7 +99,7 @@ Run `./bin/test` from a Hyprland session with Chromium and Node.js 22 or later i
 
 Run `./bin/test --pwa` to exercise the HTTPS gateway and browser credential across two connections in Chromium.
 
-With no Sidepanel host running, run `python3 tests/pairing.py <local-ipv4>` for legacy native enrollment and `python3 tests/host.py` for idle discovery, desktop approval and denial, authorization across restarts, busy handling, reconnect hold and revocation.
+With no Sidepanel host running, run `python3 tests/pairing.py <local-ipv4>` for legacy native enrollment and host identity changes. Run `python3 tests/host.py` for idle discovery, desktop approval and denial, authorization across restarts, busy handling, reconnect hold and revocation.
 
 Run `unshare -Urn python3 tests/handoff.py` from a Hyprland test session with no Sidepanel host running. With user and network namespaces enabled, it removes the active address from a virtual interface and verifies that the viewer can request an offer on a second interface while keeping the same display.
 
