@@ -200,9 +200,17 @@ def main():
             assert post("/offer")[0] == 401 and outputs() == base
             assert control("start", address=ADDRESS, touch=False)["ok"]
             assert len(outputs() - base) == 1
+            pin = control()["code"].rsplit("-", 1)[1]
+            payload = {"pin": pin, "credential": credential}
+            assert request(ADDRESS, "/pair", payload=payload, fingerprint=fingerprint)[0] == 204
+            status, body = post("/offer")
+            assert status == 200
+            offer = json.loads(body)
+            assert "H264/90000" in offer["sdp"]
+            assert post("/release", id=offer["id"])[0] == 204
     assert outputs() == base and not SOCKET.exists()
     verify_stale_compositor_socket()
-    print("Verified idle discovery, standalone host conflict, approval, layout, concurrent offers, display hold, crash recovery, revocation, and shutdown.")
+    print("Verified discovery, desktop approval, legacy PIN pairing, layout, single viewer ownership, display hold, restart, revocation, and shutdown.")
 
 
 if __name__ == "__main__":

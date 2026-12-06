@@ -13,6 +13,8 @@ Sidepanel turns an iPad into a second display for Omarchy. The host creates a 12
 
 The desktop window or quick tray can still start a display manually. Select the network interface, choose **Start display**, and open the session's QR link in Safari, then tap **Connect** and **Full screen**. The QR flow also works with the terminal command. It uses local HTTP signaling with a temporary bearer token. WebRTC encrypts the media.
 
+The older native iPad viewer uses the **Browser and legacy app setup code** from an active display. Start the display on Omarchy before pairing or reconnecting with that viewer.
+
 The host supports one viewer at a time. **Stop display** removes the output and pauses viewer-initiated starts. Re-enable **Allow paired iPad to start the display** to resume them. A display started by a viewer remains attached for the configurable reconnect hold after the peer is released. Manual displays stay available until stopped.
 
 The desktop service listens on all host IPv4 interfaces for TCP 48080 (address probing and legacy browser sessions) and TCP 48081 (native TLS signaling). WebRTC uses UDP 48080 on the interface selected for the display. Scope firewall rules to the trusted interfaces and devices. Bonjour discovery uses Avahi and multicast DNS. Use the host's local IP or resolvable hostname in the iPad app if discovery is unavailable.
