@@ -6,6 +6,7 @@
 
 class Backend;
 
+bool hostRunning();
 bool ensureHost();
 int runHost(Backend &backend);
 

@@ -66,6 +66,12 @@ int main(int argc, char *argv[]) {
         return runHost(backend);
     }
     if (parser.isSet(listen)) {
+        if (hostRunning()) {
+            std::fprintf(stderr, "%s\n", qPrintable(QObject::tr(
+                "Stop the Sidepanel background host before starting a standalone session. "
+                "Run ‘systemctl --user stop sidepanel-host.service’ and try again.")));
+            return 1;
+        }
         Backend backend;
         if (!backend.start(parser.value(listen), parser.isSet(touch))) {
             std::fprintf(stderr, "%s\n", qPrintable(backend.status()));

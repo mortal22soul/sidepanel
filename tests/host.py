@@ -120,6 +120,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="sidepanel-host-test-") as config:
         with running(config):
             assert control()["state"] == "idle" and outputs() == base
+            terminal = subprocess.run(
+                ["./build/sidepanel", "--listen", ADDRESS], capture_output=True, text=True, timeout=8,
+                env=os.environ | {"XDG_CONFIG_HOME": config},
+            )
+            assert terminal.returncode == 1 and not terminal.stdout
+            assert "Stop the Sidepanel background host" in terminal.stderr, terminal.stderr
+            assert control()["state"] == "idle" and outputs() == base
             discovery = json.loads(request(ADDRESS, "/discover")[1])
             fingerprint = discovery["id"]
             assert discovery["version"] == 2
@@ -195,7 +202,7 @@ def main():
             assert len(outputs() - base) == 1
     assert outputs() == base and not SOCKET.exists()
     verify_stale_compositor_socket()
-    print("Verified idle discovery, approval, layout, concurrent offers, display hold, crash recovery, revocation, and shutdown.")
+    print("Verified idle discovery, standalone host conflict, approval, layout, concurrent offers, display hold, crash recovery, revocation, and shutdown.")
 
 
 if __name__ == "__main__":

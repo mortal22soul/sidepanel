@@ -73,10 +73,14 @@ bool dispatch(Backend &backend, const QJsonObject &request) {
 }
 }
 
+bool hostRunning() {
+    return exchange({{"action", "status"}}, 250).value("ok").toBool();
+}
+
 bool ensureHost() {
     if (socketPath().isEmpty() || qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE"))
         return false;
-    if (!exchange({{"action", "status"}}, 250).isEmpty())
+    if (hostRunning())
         return true;
     QStringList args{"--user", "--quiet", "--collect", "--unit=sidepanel-host.service",
                      "--property=Type=exec", "--property=Restart=on-failure", "--property=RestartSec=2s",
