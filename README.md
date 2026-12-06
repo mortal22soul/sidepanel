@@ -101,4 +101,6 @@ Run `./bin/test --pwa` to exercise the HTTPS gateway and browser credential acro
 
 With no Sidepanel host running, run `python3 tests/pairing.py <local-ipv4>` for legacy native enrollment and `python3 tests/host.py` for idle discovery, desktop approval and denial, authorization across restarts, busy handling, reconnect hold and revocation.
 
+Run `unshare -Urn python3 tests/handoff.py` from a Hyprland test session with no Sidepanel host running. With user and network namespaces enabled, it removes the active address from a virtual interface and verifies that the viewer can request an offer on a second interface while keeping the same display.
+
 For physical acceptance, record the host version, iPadOS version, selected route and first-frame timing. Run ten launches per transport after one approval, including host logout, iPad restart, cable reseat and Wi-Fi loss. Turn Wi-Fi off for the Lightning runs. Proposed P0 target is a 95th-percentile first frame under five seconds from opening the paired viewer.
