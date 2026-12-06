@@ -187,6 +187,15 @@ try {
 
   const initial = await play();
   assert.deepEqual([initial.width, initial.height], [1280, 960]);
+  const outputName = added[0].name;
+  const changeRefresh = `hl.monitor({output='${outputName}',mode='1280x960@30',position='auto-right',scale=1})`;
+  assert.equal(execFileSync("hyprctl", ["eval", changeRefresh], { encoding: "utf8" }).trim(), "ok");
+  await until(() => monitors().some(({ name, refreshRate }) => name === outputName && Math.abs(refreshRate - 30) < 1),
+    "The virtual output did not survive a refresh-rate change", 4000);
+  await until(() => evaluate(`document.body.classList.contains("playing") &&
+    document.querySelector("video").getVideoPlaybackQuality().totalVideoFrames >= ${initial.frames + 18}`),
+  "The viewer stopped receiving video after the refresh-rate change", 4000);
+  console.log("Video kept playing on the same virtual output after a refresh-rate change.");
   assert.notEqual(await evaluate('getComputedStyle(document.querySelector("#fullscreen")).display'), "none");
   const fullscreenButton = await evaluate(`(() => {
     const { x, y, width, height } = document.querySelector("#fullscreen").getBoundingClientRect();

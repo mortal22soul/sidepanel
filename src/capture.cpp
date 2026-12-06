@@ -6,6 +6,7 @@
 #include <QSocketNotifier>
 #include <chrono>
 #include <linux/input-event-codes.h>
+#include <optional>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <vector>
@@ -30,8 +31,9 @@ struct Capture::Connection {
     void *pixels = MAP_FAILED;
     size_t bytes = 0;
     QSize size;
-    uint32_t format = WL_SHM_FORMAT_XRGB8888;
-    bool rgb = false;
+    std::optional<uint32_t> format;
+    QSize nextSize;
+    std::optional<uint32_t> nextFormat;
     bool ready = false;
     bool stopped = false;
     quint32 outputId = 0;
@@ -109,7 +111,7 @@ struct Capture::Connection {
 
     bool allocate() {
         freeBuffer();
-        if (!rgb || size.isEmpty() || size.width() > 4096 || size.height() > 4096)
+        if (!format || size.isEmpty() || size.width() > 4096 || size.height() > 4096)
             return false;
         const int stride = size.width() * 4;
         bytes = stride * size.height();
@@ -120,7 +122,7 @@ struct Capture::Connection {
             pixels = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (pixels != MAP_FAILED) {
             auto *pool = wl_shm_create_pool(shm, fd, bytes);
-            buffer = wl_shm_pool_create_buffer(pool, 0, size.width(), size.height(), stride, format);
+            buffer = wl_shm_pool_create_buffer(pool, 0, size.width(), size.height(), stride, *format);
             wl_shm_pool_destroy(pool);
         }
         ::close(fd);
@@ -171,24 +173,30 @@ struct Capture::Connection {
 
     static constexpr ext_image_copy_capture_session_v1_listener sessionListener{
         .buffer_size = [](void *data, auto *, uint32_t width, uint32_t height) {
-            static_cast<Connection *>(data)->size = QSize(width, height);
+            static_cast<Connection *>(data)->nextSize = QSize(width, height);
         },
         .shm_format = [](void *data, auto *, uint32_t format) {
             auto &c = *static_cast<Connection *>(data);
-            if (format == WL_SHM_FORMAT_XRGB8888 || format == WL_SHM_FORMAT_ARGB8888) {
-                c.rgb = true;
-                c.format = format;
-            }
+            if (format != WL_SHM_FORMAT_XRGB8888 && format != WL_SHM_FORMAT_ARGB8888)
+                return;
+            if (!c.ready || c.nextFormat != c.format)
+                c.nextFormat = format;
         },
         .dmabuf_device = [](void *, auto *, wl_array *) {},
         .dmabuf_format = [](void *, auto *, uint32_t, wl_array *) {},
         .done = [](void *data, auto *) {
             auto &c = *static_cast<Connection *>(data);
-            if (c.ready) {
+            // A refresh-rate change can resend constraints without invalidating the buffer.
+            if (!c.ready) {
+                c.size = c.nextSize;
+                c.format = c.nextFormat;
+                c.ready = true;
+            } else if (c.nextSize != c.size || c.nextFormat != c.format) {
                 c.stopped = true;
                 emit c.owner.failed(tr("The virtual display mode changed. Start a new session."));
             }
-            c.ready = true;
+            c.nextSize = {};
+            c.nextFormat.reset();
         },
         .stopped = [](void *data, auto *) {
             auto &c = *static_cast<Connection *>(data);
