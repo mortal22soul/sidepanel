@@ -30,6 +30,15 @@ public:
     QString displayPosition() const { return m_displayPosition; }
     bool connected() const { return m_connected; }
 
+    bool serve();
+    QJsonObject snapshot() const;
+    bool remoteEnabled() const { return m_remoteEnabled; }
+    void setRemoteEnabled(bool enabled);
+    void setHoldSeconds(int seconds);
+    void setTouch(bool touch);
+    bool setReference(const QString &reference);
+    bool decide(const QByteArray &id, bool approve) { return m_viewer.decide(id, approve); }
+    bool revoke();
     Q_INVOKABLE void refreshNetworks();
     Q_INVOKABLE bool setDisplayPosition(const QString &position);
     Q_INVOKABLE bool start(const QString &address, bool touch);
@@ -49,12 +58,27 @@ private:
     void readVideo();
     bool hyprctl(const QStringList &args) const;
     bool applyDisplayPosition(const QString &position) const;
+    void requestDisplay(const QString &address, const QByteArray &credential);
+    QVariantList monitors() const;
+    QStringList addresses() const;
 
     Capture m_capture;
     Viewer m_viewer;
     QProcess m_encoder;
     QTimer m_tick;
     QElapsedTimer m_clock;
+    QElapsedTimer m_idle;
+    QElapsedTimer m_frame;
+    QElapsedTimer m_rateWindow;
+    QTimer m_maintenance;
+    QString m_reference;
+    QStringList m_monitorNames;
+    bool m_remoteEnabled = true;
+    bool m_remoteOutput = false;
+    bool m_allowTouch = false;
+    int m_holdSeconds = 45;
+    int m_frames = 0;
+    int m_fps = 0;
     QVariantList m_networks;
     QString m_status;
     QString m_displayPosition = QStringLiteral("right");

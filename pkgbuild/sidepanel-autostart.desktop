@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Sidepanel Host
+Comment=Make Sidepanel available to paired devices after login
+Exec=sidepanel --ensure-host
+TryExec=sidepanel
+Terminal=false

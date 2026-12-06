@@ -4,7 +4,7 @@
   "starting": "Starting the display…",
   "active": "Scan the QR code or paste the link on your iPad.",
   "appActive": "Open Sidepanel on your iPad.",
-  "setupCode": "iPad app setup code\n%1",
+  "setupCode": "Browser and legacy app setup code\n%1",
   "external": "A display is already running outside this panel.",
   "failed": "The display stopped. Check the network and try again.",
   "unavailable": "Sidepanel could not be reached.",
@@ -18,5 +18,12 @@
   "copy": "Copy link",
   "copied": "Link copied",
   "openApp": "Open app",
-  "qr": "Pairing QR code"
+  "qr": "Pairing QR code",
+  "negotiating": "Negotiating video…",
+  "waiting for frames": "Waiting for the first frame…",
+  "playing": "iPad connected.",
+  "approveHint": "Pair only if both values match. Host ID %1 · Request %2",
+  "approve": "Approve",
+  "deny": "Deny",
+  "remote": "Allow paired iPad to start the display"
 }

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-sidepanel-web>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Sidepanel</title>
+  <link rel="stylesheet" href="/viewer.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <script src="/viewer.js" defer></script>
+</head>
+<body>
+  <div id="screen">
+    <video id="display" autoplay muted playsinline aria-label="Extended desktop"></video>
+    <div id="display-controls">
+      <button id="fullscreen" type="button" hidden>Full screen</button>
+      <button id="disconnect" type="button">Disconnect</button>
+    </div>
+  </div>
+  <main id="connection">
+    <h1>Sidepanel</h1>
+    <p id="status" role="status">Connect to your second display.</p>
+    <button id="connect" type="button" hidden>Connect</button>
+    <form id="pairing" hidden>
+      <label for="code">Setup code</label>
+      <input id="code" name="code" autocapitalize="characters" autocomplete="off" maxlength="32" required>
+      <button type="submit">Pair</button>
+    </form>
+  </main>
+</body>
+</html>
