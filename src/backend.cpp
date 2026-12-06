@@ -153,8 +153,13 @@ bool Backend::serve() {
                 names.append(name);
         }
         m_monitorNames = std::move(names);
+        const auto address = m_viewer.address();
+        const bool addressAvailable = address.isEmpty() || QHostAddress(address).isLoopback() ||
+            std::any_of(m_networks.cbegin(), m_networks.cend(), [&](const QVariant &entry) {
+                return entry.toMap().value("address").toString() == address;
+            });
+        m_viewer.expirePeer(addressAvailable);
         m_viewer.advertise(addresses());
-        m_viewer.expirePeer();
         if (!m_remoteOutput || m_viewer.hasPeer()) {
             m_idle.invalidate();
         } else if (!m_idle.isValid()) {

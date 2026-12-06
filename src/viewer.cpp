@@ -381,8 +381,7 @@ struct Viewer::Server {
         rtc::Configuration config;
         config.bindAddress = address.toStdString();
         // Pairing and media share a numeric port so the firewall can scope both.
-        // ICE mux lets a replacement connection reuse the UDP socket.
-        config.enableIceUdpMux = true;
+        // Each peer binds its own ICE socket to the selected address for interface changes.
         config.portRangeBegin = Viewer::Port;
         config.portRangeEnd = Viewer::Port;
         config.disableAutoNegotiation = true;
@@ -599,12 +598,14 @@ bool Viewer::revoke() {
     return true;
 }
 
-void Viewer::expirePeer() {
+void Viewer::expirePeer(bool addressAvailable) {
     if (!m_server)
         return;
     std::lock_guard lock(m_server->peerMutex);
-    if (!m_server->busy() || (m_server->activePeer && !m_server->activePeer->credential.isEmpty() &&
-                            !m_server->pairing.authorizes(m_server->activePeer->credential)))
+    // An old peer cannot own the output once its local address is gone.
+    if (!addressAvailable || !m_server->busy() ||
+        (m_server->activePeer && !m_server->activePeer->credential.isEmpty() &&
+         !m_server->pairing.authorizes(m_server->activePeer->credential)))
         m_server->closePeer();
 }
 

@@ -26,7 +26,7 @@ public:
     bool decide(const QByteArray &id, bool approve);
     QString pairedDevice() const;
     bool revoke();
-    void expirePeer();
+    void expirePeer(bool addressAvailable);
     bool hasPeer() const;
     QString route() const;
     QString address() const;
