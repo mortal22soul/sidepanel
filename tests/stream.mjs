@@ -93,6 +93,7 @@ const sidepanel = spawn("./build/sidepanel",
     env, stdio: ["ignore", "pipe", "inherit"],
   });
 let gateway;
+const gatewayArguments = ["web/server.py", "--address", address, "--port", "48182"];
 let browser;
 let devtools;
 try {
@@ -105,8 +106,7 @@ try {
     assert.ok(state.ok);
     url = new URL(state.url);
     setupCode = state.code;
-    const port = "48182";
-    gateway = spawn("python3", ["web/server.py", "--address", address, "--port", port], { env, stdio: "inherit" });
+    gateway = spawn("python3", gatewayArguments, { env, stdio: "inherit" });
     const certPath = join(profile, "sidepanel-web", "server.crt");
     const key = new X509Certificate(await until(() => readFile(certPath), "Web certificate was not created"))
       .publicKey.export({ type: "spki", format: "der" });
@@ -154,7 +154,7 @@ try {
   await devtools.send("Page.navigate", { url: viewerURL });
 
   async function evaluate(expression) {
-    const response = await devtools.send("Runtime.evaluate", { expression, returnByValue: true });
+    const response = await devtools.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
     if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
     return response.result.value;
   }
@@ -285,9 +285,29 @@ try {
   await evaluate('document.querySelector("#disconnect").click()');
   await until(() => evaluate('!document.body.classList.contains("playing")'), "Disconnect did not stop playback");
   if (pwa) {
+    await until(() => evaluate('!document.querySelector("#connect").disabled'), "The pause request did not finish");
+    await evaluate('localStorage.removeItem("sidepanel-auto-connect-paused")');
+    await devtools.send("Page.navigate", { url: "about:blank" });
+    await until(() => evaluate('location.href === "about:blank"'), "The paused viewer did not close");
+    gateway.kill();
+    await once(gateway, "exit");
+    gateway = spawn("python3", gatewayArguments, { env, stdio: "inherit" });
+    await until(async () => {
+      const socket = createConnection({ host: address, port: Number(new URL(viewerURL).port) });
+      try {
+        await once(socket, "connect");
+        return true;
+      } finally {
+        socket.destroy();
+      }
+    }, "The HTTPS gateway did not restart");
     await devtools.send("Page.navigate", { url: viewerURL });
     await until(() => evaluate(`document.querySelector("#status")?.textContent === "Disconnected. Tap Connect to resume."
       && !document.querySelector("#connect").hidden`), "The Home Screen viewer did not retain its paused state");
+    assert.equal(await evaluate(`fetch("/api/pause", {
+      method: "POST", credentials: "omit", body: JSON.stringify({ paused: false }),
+    }).then(response => response.status)`), 401);
+    assert.equal(await evaluate('fetch("/offer", { method: "POST" }).then(response => response.status)'), 409);
     await evaluate('document.querySelector("#connect").click()');
     const resumed = await play();
     assert.deepEqual([resumed.width, resumed.height], [1280, 960]);

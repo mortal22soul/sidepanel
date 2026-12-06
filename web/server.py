@@ -5,7 +5,7 @@ import argparse
 import hashlib
 import hmac
 import http.client
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
@@ -126,10 +126,34 @@ class WebServer(ThreadingHTTPServer):
                 self.attempts = (token, attempts + 1)
                 return 401, None
             credential = secrets.token_hex(32)
-            temporary = self.credential.with_suffix(".new")
-            temporary.write_bytes(hashlib.sha256(credential.encode()).digest())
-            temporary.replace(self.credential)
+            self.store_browser(credential, paused=False)
             return 204, credential
+
+    def browser_paused(self, credential):
+        if not credential:
+            return None
+        try:
+            record = self.credential.read_bytes()
+        except OSError:
+            return None
+        if record[32:] not in (b"", b"\x01") or not hmac.compare_digest(
+                record[:32], hashlib.sha256(credential.encode()).digest()):
+            return None
+        return record[32:] == b"\x01"
+
+    def store_browser(self, credential, paused):
+        # Existing pairings contain only the hash. A paused pairing adds one byte.
+        digest = hashlib.sha256(credential.encode()).digest()
+        temporary = self.credential.with_suffix(".new")
+        temporary.write_bytes(digest + (b"\x01" if paused else b""))
+        temporary.replace(self.credential)
+
+    def pause_browser(self, credential, paused):
+        with self.pair_lock:
+            if self.browser_paused(credential) is None:
+                return False
+            self.store_browser(credential, paused)
+            return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -150,15 +174,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def paired(self):
+    def browser_credential(self):
         try:
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
             value = cookies[COOKIE].value
-            if not re.fullmatch(r"[a-f0-9]{64}", value):
-                return False
-            return hmac.compare_digest(self.server.credential.read_bytes(), hashlib.sha256(value.encode()).digest())
-        except (OSError, KeyError, ValueError):
-            return False
+            if re.fullmatch(r"[a-f0-9]{64}", value):
+                return value
+        except (CookieError, KeyError, ValueError):
+            pass
+        return ""
 
     def do_GET(self):
         if self.headers.get("Host") != self.server.host:
@@ -167,7 +191,9 @@ class Handler(BaseHTTPRequestHandler):
             path, mime = ASSETS[self.path]
             self.send(200, (ROOT / path).read_bytes(), mime)
         elif self.path == "/api/status":
-            body = {"paired": self.paired(), "active": self.server.display() is not None}
+            paused = self.server.browser_paused(self.browser_credential())
+            body = {"paired": paused is not None, "paused": paused is True,
+                    "active": self.server.display() is not None}
             self.send(200, json.dumps(body).encode(), "application/json")
         else:
             self.send(404)
@@ -190,10 +216,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400, b"Enter the full setup code shown in the quick tray.")
             status, credential = self.server.pair(setup)
             return self.send(status, cookie=credential)
+        credential = self.browser_credential()
+        if self.path == "/api/pause":
+            if int(length) > 32:
+                return self.send(413)
+            try:
+                paused = json.loads(self.rfile.read(int(length)))["paused"]
+            except (ValueError, KeyError, TypeError):
+                return self.send(400)
+            if not isinstance(paused, bool):
+                return self.send(400)
+            return self.send(204 if self.server.pause_browser(credential, paused) else 401)
         if self.path not in ("/offer", "/answer", "/release"):
             return self.send(404)
-        if not self.paired():
+        paused = self.server.browser_paused(credential)
+        if paused is None:
             return self.send(401, b"Pair this browser in Sidepanel.")
+        if paused and self.path != "/release":
+            return self.send(409, b"Disconnected. Tap Connect to resume.")
         display = self.server.display()
         if not display:
             return self.send(503, b"Waiting for display.")

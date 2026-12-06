@@ -137,6 +137,7 @@ async function startConnection() {
 
 let needsTap = false;
 let automaticPaused = false;
+let pauseRequestPending = false;
 if (webApp) {
   try { automaticPaused = localStorage.getItem(autoConnectPauseKey) === "1"; } catch {}
 }
@@ -151,16 +152,36 @@ function pauseAutomaticConnection(paused) {
   }
 }
 
-connect.addEventListener("click", () => {
+async function saveWebPause(paused) {
+  pauseRequestPending = true;
+  connect.disabled = true;
+  try {
+    await post("/api/pause", { paused }, true);
+    return true;
+  } catch {
+    status.textContent = paused ? "Disconnected. Could not save the pause on Omarchy."
+      : "Could not resume. Check the USB connection and tap Connect.";
+    return false;
+  } finally {
+    pauseRequestPending = false;
+    connect.disabled = false;
+  }
+}
+
+connect.addEventListener("click", async () => {
+  if (pauseRequestPending) return;
+  if (webApp && automaticPaused && !(await saveWebPause(false))) return;
   needsTap = false;
   pauseAutomaticConnection(false);
   startConnection();
 });
 // A Home Screen app can briefly have cached markup while fetching the updated script.
 disconnect?.addEventListener("click", () => {
+  if (pauseRequestPending) return;
   pauseAutomaticConnection(true);
   disconnected("Disconnected. Tap Connect to resume.");
   connect.hidden = false;
+  if (webApp) void saveWebPause(true);
 });
 
 function sendTouch(kind, point = { x: 0, y: 0 }, steps = 0) {
@@ -307,12 +328,14 @@ if (!window.RTCPeerConnection) {
   let refreshPending = false;
 
   async function refresh() {
-    if (document.hidden || refreshPending || pairingPending) return;
+    if (document.hidden || refreshPending || pairingPending || pauseRequestPending) return;
     refreshPending = true;
     try {
       const response = await fetch("/api/status", { signal: AbortSignal.timeout(3500) });
       if (!response.ok) throw new Error();
-      const { paired, active } = await response.json();
+      const { paired, active, paused } = await response.json();
+      if (pauseRequestPending) return;
+      if (paired && paused && !peer) pauseAutomaticConnection(true);
       pairing.hidden = paired || !active;
       connect.hidden = !paired || !active || !(needsTap || automaticPaused);
       if (!active || !paired) {
