@@ -27,4 +27,12 @@ package() {
     install -Dm644 "$startdir/sidepanel-autostart.desktop" "$pkgdir/usr/share/sidepanel/sidepanel-autostart.desktop"
     find contrib/omarchy/local.sidepanel -type f \
         ! -path '*/__pycache__/*' -exec install -Dm644 {} "$pkgdir/usr/share/sidepanel/{}" \;
+    install -Dm755 "$startdir/../bin/install-web" "$pkgdir/usr/share/sidepanel/bin/install-web"
+    install -d "$pkgdir/usr/share/sidepanel/src"
+    install -m644 "$startdir/../src/viewer.css" "$startdir/../src/viewer.js" \
+        "$pkgdir/usr/share/sidepanel/src/"
+    for file in "$startdir/../web"/*; do
+        [ -f "$file" ] || continue
+        install -Dm644 "$file" "$pkgdir/usr/share/sidepanel/web/${file##*/}"
+    done
 }

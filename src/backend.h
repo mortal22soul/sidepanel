@@ -83,6 +83,7 @@ private:
     QString m_status;
     QString m_displayPosition = QStringLiteral("right");
     QString m_output;
+    QString m_outputMode;
     QByteArray m_pixels;
     QByteArray m_video;
     bool m_connected = false;

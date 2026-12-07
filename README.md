@@ -76,24 +76,37 @@ Open Sidepanel from the app menu once per Hyprland session to reveal its cast ic
 
 The launcher starts `sidepanel-host.service` through the systemd user manager and passes the current compositor environment. The service restarts after failure and exits after the Hyprland session ends. To start it at login, copy `/usr/share/sidepanel/sidepanel-autostart.desktop` to your XDG autostart directory or run `sidepanel --ensure-host` from your existing Hyprland session startup. The quick tray icon still appears after opening the window.
 
-Use **Revoke iPad** in the desktop window to remove the native iPad credential. Host identity and trust persist across restarts and upgrades. Resetting or replacing the host certificate clears its previous native approval. Pair the iPad again to verify the new identity. Keychain data can survive reinstalling the iPad app. Use **Forget paired computer** on the iPad for a fresh enrollment.
+Use **Revoke iPad** in the desktop window to remove the native iPad credential. Host identity and trust persist across restarts and upgrades. Resetting or replacing the host certificate clears its previous native approval. The first start after upgrading from a build without a recorded fingerprint keeps the current approval and records the identity, so existing pairings survive that upgrade. After the identity is recorded, replacing or deleting the certificate requires the iPad to pair again. Keychain data can survive reinstalling the iPad app. Use **Forget paired computer** on the iPad for a fresh enrollment.
 
 `sidepanel --listen <local-ipv4>` remains a standalone session for terminal users. It requires the host ports to be free. Use `systemctl --user stop sidepanel-host.service` before opening a standalone session if the background host is running.
 
 ### Sidepanel Home Screen app over USB
 
-1. Run `./bin/install-web` on the host. It starts a user service for `https://192.168.240.1:48082/` and puts `Sidepanel-Web-CA.mobileconfig` in Downloads. If needed, allow TCP 48082 from the iPad on the USB interface.
+1. Run the Home Screen installer on the host: `/usr/share/sidepanel/bin/install-web` from an installed package, or `./bin/install-web` from a source checkout. It starts a user service for `https://192.168.240.1:48082/` and puts `Sidepanel-Web-CA.mobileconfig` in Downloads. If needed, allow TCP 48082 from the iPad on the USB interface.
 2. Transfer the profile to the iPad and open it. Install it in **Settings → General → VPN & Device Management**, then enable trust for **Sidepanel Local Web CA** under **Settings → General → About → Certificate Trust Settings**. [Apple certificate instructions](https://support.apple.com/102390)
 3. Open `https://192.168.240.1:48082/` in Safari. Use **Share → Add to Home Screen**, with **Open as Web App** enabled if offered. Open the Home Screen icon.
 4. Start a display with **USB Ethernet** from the Sidepanel quick tray. Enter its current setup code once in the web app. Later launches reuse that pairing and wait for the USB display automatically.
 
-The web server stays up between display sessions. It uses the host's display session at the default USB address and keeps a separate pairing from the native iPad app. Pairing a new browser replaces the last browser pairing. To revoke access, remove `browser` from `$XDG_DATA_HOME/sidepanel-web` or `~/.local/share/sidepanel-web`. Rerun `./bin/install-web` to update the app or renew the HTTPS certificate. Keep the CA private key on the host.
+The web server stays up between display sessions. It uses the host's display session at the default USB address and keeps a separate pairing from the native iPad app. The gateway binds only to `192.168.240.1`, so the Home Screen app is not reachable over Wi-Fi; that is tracked as P1-01 in the [acceptance checklist](docs/spacedesk-parity-checklist.md). Pairing a new browser replaces the last browser pairing. To revoke access, remove `browser` from `$XDG_DATA_HOME/sidepanel-web` or `~/.local/share/sidepanel-web`. Rerun the installer to update the app or renew the HTTPS certificate. Keep the CA private key on the host.
 
 | Key | Action |
 | --- | --- |
 | Space | Start or stop the display |
 | Q | Quit Sidepanel |
 | ? | Show keyboard shortcuts |
+
+## GitHub releases
+
+Download the x86_64 Arch package from [Sidepanel releases](https://github.com/mortal22soul/sidepanel/releases) and install it with `sudo pacman -U ./sidepanel-0.2.0-1-x86_64.pkg.tar.zst`, substituting the actual downloaded filename.
+
+To publish a host release, update `pkgver` in [PKGBUILD](pkgbuild/PKGBUILD) and the application version in [main.cpp](src/main.cpp); increment `pkgrel` when only packaging files change. Once the changes are in `main`, create an annotated tag on that commit and push it:
+
+```sh
+git tag -a v0.2.0 -m "Sidepanel 0.2.0"
+git push origin v0.2.0
+```
+
+The [release workflow](.github/workflows/release.yml) runs on `v*` tags. It checks both versions, builds the package in an x86_64 Arch container, and publishes it to GitHub. The iPad viewer has its own release process.
 
 ## Verify locally
 
@@ -106,3 +119,5 @@ With no Sidepanel host running, run `python3 tests/pairing.py <local-ipv4>` for 
 Run `unshare -Urn python3 tests/handoff.py` from a Hyprland test session with no Sidepanel host running. With user and network namespaces enabled, it removes the active address from a virtual interface and verifies that the viewer can request an offer on a second interface while keeping the same display.
 
 For physical acceptance, record the host version, iPadOS version, selected route and first-frame timing. Run ten launches per transport after one approval, including host logout, iPad restart, cable reseat and Wi-Fi loss. Turn Wi-Fi off for the Lightning runs. Proposed P0 target is a 95th-percentile first frame under five seconds from opening the paired viewer.
+
+See the [P0 acceptance checklist](docs/spacedesk-parity-checklist.md) for device test results and the remaining manual checks.

@@ -153,6 +153,17 @@ bool Backend::serve() {
                 names.append(name);
         }
         m_monitorNames = std::move(names);
+        for (const auto &entry : available) {
+            const auto monitor = entry.toMap();
+            if (monitor.value("name").toString() != m_output)
+                continue;
+            const auto width = monitor.value("width").toInt();
+            const auto height = monitor.value("height").toInt();
+            const auto refresh = qRound(monitor.value("refreshRate").toDouble());
+            if (width > 0 && height > 0 && refresh > 0)
+                m_outputMode = QStringLiteral("%1×%2 @ %3 Hz").arg(width).arg(height).arg(refresh);
+            break;
+        }
         const auto address = m_viewer.address();
         const bool addressAvailable = address.isEmpty() || QHostAddress(address).isLoopback() ||
             std::any_of(m_networks.cbegin(), m_networks.cend(), [&](const QVariant &entry) {
@@ -244,8 +255,10 @@ QJsonObject Backend::snapshot() const {
     const auto state = m_output.isEmpty() ? (m_status.isEmpty() ? "idle" : "failed") :
         (m_connected ? (m_frame.isValid() ? "playing" : "waiting for frames") :
             (m_viewer.hasPeer() ? "negotiating" : "active"));
+    const auto outputMode = m_output.isEmpty() ? tr("none")
+        : (m_outputMode.isEmpty() ? QStringLiteral("1280×960 @ 60 Hz") : m_outputMode);
     const auto diagnostics = tr("Host: %1\nInterface: %2\nMedia route: %3\nOutput: %4\nEncoder: %5\nEncoded FPS: %6")
-        .arg(state, address, transport, m_output.isEmpty() ? tr("none") : QStringLiteral("1280×960 @ 60 Hz"),
+        .arg(state, address, transport, outputMode,
              m_connected ? QStringLiteral("H.264 (x264)") : tr("idle"), QString::number(m_fps));
     const auto usbStatus = ipadUsbStatus();
     const auto pairedDevice = m_viewer.pairedDevice();
@@ -432,6 +445,7 @@ bool Backend::start(const QString &address, bool touch) {
 
     m_touchUnavailable = touch && !m_capture.touchAvailable();
     m_status = m_touchUnavailable ? tr("Touch input is unavailable in this Hyprland session.") : QString();
+    m_outputMode = QStringLiteral("1280×960 @ 60 Hz");
     m_tick.start();
     emit changed();
     return true;
@@ -462,6 +476,7 @@ void Backend::stop() {
     m_pixels.clear();
     m_status.clear();
     m_touchUnavailable = false;
+    m_outputMode.clear();
     if (!m_output.isEmpty()) {
         if (!hyprctl({"output", "remove", m_output}))
             m_status = tr("Hyprland could not remove %1.").arg(m_output);
