@@ -16,15 +16,17 @@ Ui.Panel {
     visible: revealed
 
     readonly property var launchWatcher: bar && bar.shell ? bar.shell.serviceFor(moduleName) : null
-    readonly property bool revealed: active || (launchWatcher ? launchWatcher.revealed : false)
+    readonly property bool revealed: launchWatcher ? launchWatcher.revealed : false
     property string sessionState: "loading"
     property var networks: []
     property string qr: ""
     property string setupCode: ""
     property bool touch: false
+    property bool remote: false
+    property var pending: ({})
     property bool actionFailed: false
     property bool copied: false
-    readonly property bool active: sessionState === "active"
+    readonly property bool active: ["active", "negotiating", "waiting for frames", "playing"].includes(sessionState)
     readonly property bool canStart: sessionState === "idle" || sessionState === "failed"
     readonly property string controlPath: decodeURIComponent(Qt.resolvedUrl("control.py").toString().slice(7))
 
@@ -59,7 +61,7 @@ Ui.Panel {
     Component.onCompleted: refresh()
 
     Timer {
-        running: root.opened || root.active || root.sessionState === "starting"
+        running: root.revealed || root.opened
         interval: 2000
         repeat: true
         onTriggered: root.refresh()
@@ -85,7 +87,11 @@ Ui.Panel {
             const snapshot = JSON.parse(result.text)
             root.sessionState = snapshot.state
             root.qr = snapshot.qr
-            root.setupCode = snapshot.code
+            root.setupCode = snapshot.code || ""
+            root.pending = snapshot.pending || ({})
+            root.remote = !!snapshot.remote
+            root.touch = !!snapshot.touch
+            snapshot.networks = snapshot.networks || []
             if (JSON.stringify(root.networks) !== JSON.stringify(snapshot.networks))
                 root.networks = snapshot.networks
         }
@@ -131,13 +137,38 @@ Ui.Panel {
 
                 PanelText {
                     Layout.fillWidth: true
-                    text: strings.t(root.active && root.setupCode ? "appActive" : root.sessionState)
+                    text: strings.t(root.sessionState === "active" && root.setupCode ? "appActive" : root.sessionState)
                 }
 
                 PanelText {
                     Layout.fillWidth: true
-                    visible: root.active && root.setupCode !== ""
+                    visible: root.setupCode !== ""
                     text: strings.t("setupCode").arg(root.setupCode)
+                }
+
+                PanelText {
+                    Layout.fillWidth: true
+                    visible: !!root.pending.id
+                    text: strings.t("approveHint").arg(root.pending.code || "").arg(root.pending.reference || "")
+                }
+
+                RowLayout {
+                    visible: !!root.pending.id
+                    Ui.Button {
+                        text: strings.t("approve")
+                        onClicked: root.run(["approve", "--request", root.pending.id])
+                    }
+                    Ui.Button {
+                        text: strings.t("deny")
+                        onClicked: root.run(["deny", "--request", root.pending.id])
+                    }
+                }
+
+                CheckBox {
+                    visible: root.canStart
+                    text: strings.t("remote")
+                    checked: root.remote
+                    onToggled: root.run(checked ? ["remote", "--enable"] : ["remote"])
                 }
 
                 ComboBox {
@@ -158,7 +189,7 @@ Ui.Panel {
                     visible: root.canStart
                     text: strings.t("touch")
                     checked: root.touch
-                    onToggled: root.touch = checked
+                    onToggled: root.run(checked ? ["touch", "--enable"] : ["touch"])
                 }
 
                 Image {
@@ -203,7 +234,7 @@ Ui.Panel {
                     }
                     Ui.Button {
                         focusable: true
-                        visible: root.canStart || root.sessionState === "external" || root.sessionState === "unavailable"
+                        visible: !root.active
                         text: strings.t("openApp")
                         onClicked: root.openApp()
                     }

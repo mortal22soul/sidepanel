@@ -1,11 +1,14 @@
 pkgname=sidepanel
-pkgver=0.1.0
-pkgrel=6
+pkgver=0.2.0
+pkgrel=1
 pkgdesc='Use an iPad as a second Hyprland display'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('hyprland' 'qt6-base' 'qt6-declarative' 'qt6-wayland' 'wayland' 'ffmpeg'
          'libdatachannel' 'libmicrohttpd' 'openssl' 'qrencode' 'avahi')
+optdepends=('python: Omarchy quick tray and browser gateway'
+            'wl-clipboard: copy session links from the quick tray'
+            'usbmuxd: iPad USB networking when built with device mode 3 support')
 makedepends=('wayland-protocols' 'pkgconf')
 source=()
 sha256sums=()
@@ -21,4 +24,15 @@ package() {
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
     install -Dm644 "$startdir/sidepanel.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/sidepanel.svg"
     install -Dm644 "$startdir/sidepanel.desktop" "$pkgdir/usr/share/applications/sidepanel.desktop"
+    install -Dm644 "$startdir/sidepanel-autostart.desktop" "$pkgdir/usr/share/sidepanel/sidepanel-autostart.desktop"
+    find contrib/omarchy/local.sidepanel -type f \
+        ! -path '*/__pycache__/*' -exec install -Dm644 {} "$pkgdir/usr/share/sidepanel/{}" \;
+    install -Dm755 "$startdir/../bin/install-web" "$pkgdir/usr/share/sidepanel/bin/install-web"
+    install -d "$pkgdir/usr/share/sidepanel/src"
+    install -m644 "$startdir/../src/viewer.css" "$startdir/../src/viewer.js" \
+        "$pkgdir/usr/share/sidepanel/src/"
+    for file in "$startdir/../web"/*; do
+        [ -f "$file" ] || continue
+        install -Dm644 "$file" "$pkgdir/usr/share/sidepanel/web/${file##*/}"
+    done
 }

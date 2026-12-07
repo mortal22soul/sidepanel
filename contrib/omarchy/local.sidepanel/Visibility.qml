@@ -39,7 +39,6 @@ Item {
             if (status !== 0 || code !== 0) return
             const snapshot = JSON.parse(result.text)
             if (snapshot.opened) root.revealed = true
-            else if (snapshot.state === "active") root.reveal()
         }
     }
 }

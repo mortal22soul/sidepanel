@@ -1,0 +1,62 @@
+name: Release Sidepanel Host
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Prepare Arch build environment
+        run: |
+          set -euo pipefail
+          pacman-key --init
+          pacman-key --populate archlinux
+          pacman -Syu --noconfirm --needed git
+          useradd --create-home builder
+          printf 'builder ALL=(root) NOPASSWD: /usr/bin/pacman\n' > /etc/sudoers.d/builder
+          chmod 0440 /etc/sudoers.d/builder
+      - uses: actions/checkout@v6
+      - name: Check the release version
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fx "pkgver=$version" pkgbuild/PKGBUILD
+          grep -F "app.setApplicationVersion(\"$version\");" src/main.cpp
+      - name: Build the x86_64 Arch package
+        run: |
+          set -euo pipefail
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          cd pkgbuild
+          runuser -u builder -- makepkg --syncdeps --noconfirm --nocheck
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sidepanel-host
+          path: pkgbuild/sidepanel-[0-9]*-x86_64.pkg.tar.zst
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: sidepanel-host
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" sidepanel-*.pkg.tar.zst \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

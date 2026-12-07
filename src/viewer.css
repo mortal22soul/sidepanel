@@ -44,6 +44,22 @@ button {
 
 button:disabled { opacity: 0.5; }
 
+#pairing:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+
+#code {
+  padding: 12px;
+  border: 1px solid #81838b;
+  border-radius: 8px;
+  background: #171719;
+  color: inherit;
+  font: 1rem ui-monospace, monospace;
+}
+
 #screen {
   position: fixed;
   inset: 0;
@@ -57,13 +73,17 @@ video {
   object-fit: contain;
 }
 
-#fullscreen {
-  display: none;
+#display-controls {
+  display: flex;
+  gap: 8px;
   position: fixed;
   top: 12px;
   top: max(12px, env(safe-area-inset-top));
   right: 12px;
   right: max(12px, env(safe-area-inset-right));
+}
+
+#display-controls button {
   padding: 9px 14px;
   background: #171719;
   color: #f4f3f0;
@@ -81,5 +101,4 @@ body.touch-ready video {
   -webkit-touch-callout: none;
   user-select: none;
 }
-body.playing #fullscreen:not([hidden]) { display: block; }
 body.playing main { display: none; }
